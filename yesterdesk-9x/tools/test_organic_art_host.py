@@ -48,7 +48,7 @@ def main():
         __import__('test_support').skip(f'Organic Art of Plus! 98 is not installed in {args.source_drive}')
     if args.host is None:
         from native_app import build_host
-        args.host = ROOT / 'build/native-app/neo98-host' if args.no_build else build_host(vulkan=True)
+        args.host = ROOT / 'build/native-app/neo98-host' if args.no_build else build_host(opengl=True)
     out = ROOT / 'build/organic-art-host'
     out.mkdir(exist_ok=True)
     drive, reg = first_logon.clone(out / 'session')

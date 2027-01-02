@@ -7,9 +7,9 @@ from native_app import build_probe
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--vulkan', action='store_true')
+    parser.add_argument('--opengl', action='store_true')
     args = parser.parse_args()
-    print(build_probe(vulkan=args.vulkan))
+    print(build_probe(opengl=args.opengl))
 
 
 if __name__ == '__main__':

@@ -91,7 +91,7 @@ int main()
         }
     }
     // A 16-bit picture comes back as it was from a dithered write back, and
-    // the byte order of Vulkan gives the pixels that of Metal gives.
+    // both byte orders give the same pixels.
     for (const auto &f : {formats[1], formats[2]}) {
         Gpu::Surface d; d.width=256; d.height=256; d.pitch=512; d.bit_count=16;
         d.r_mask=f.r; d.g_mask=f.g; d.b_mask=f.b;

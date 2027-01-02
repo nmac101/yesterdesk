@@ -54,7 +54,7 @@ def main():
     parser.add_argument('--headless', type=Path, default=BINARY)
     args = parser.parse_args()
     if not args.no_build:
-        native_app.build_headless_host(vulkan=False)
+        native_app.build_headless_host(opengl=False)
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     drive = WORK / 'c'

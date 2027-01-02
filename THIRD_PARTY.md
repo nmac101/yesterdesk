@@ -31,19 +31,6 @@ FEX brings a few libraries of its own:
 Neo98 uses patched builds of Unicorn and DOSBox Pure. The patches are part of
 the Neo98 source code.
 
-## 3D graphics
-
-| Project | What Neo98 uses it for | License |
-| --- | --- | --- |
-| [Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader) | Talking to the graphics driver (a system library) | Apache-2.0 |
-| [shaderc](https://github.com/google/shaderc), with [glslang](https://github.com/KhronosGroup/glslang) and [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) | Compiling shaders while a game runs | Apache-2.0, glslang also BSD and MIT |
-
-Apache 2.0 works with the GPL version 3 but not with version 2. Since nothing
-that is linked into Neo98 for Linux is limited to the GPL version 2, a Linux
-package with shaderc is distributed under the GPL version 3
-([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)). The
-SoundFont is a separate work in the same package and keeps its own license.
-
 ## The other versions of Windows
 
 The package yesterdesk-nt is based on [win4wine](https://github.com/win4wine/win4wine) v0.22.0 with our changes (the folder `yesterdesk-nt`), with its

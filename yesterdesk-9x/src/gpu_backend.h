@@ -4,9 +4,8 @@
 // The HAL in src/x86_ddhal.cpp reads the DrawPrimitives2 command stream of the
 // original D3DIM700.DLL and turns it into these calls; the OpenGL context of
 // src/opengl_context.cpp hands over clip-space vertices (D3DFVF_XYZW) the same
-// way. A host provider draws them, on macOS with Metal (tools/host_metal.mm).
-// This header is the only place a provider for another host (Vulkan on Linux)
-// has to implement. src/ stays free of the host API, the way the sound mixer
+// way. A host provider draws them, with OpenGL 2.1 (tools/host_opengl.cpp).
+// src/ stays free of the host API, the way the sound mixer
 // and the screen are: the provider is installed by the runner
 // (Application::SetGpuBackend), and without one the display driver offers no
 // DirectDraw HAL and no OpenGL driver; DirectDraw keeps its emulation path and

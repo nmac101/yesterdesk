@@ -237,7 +237,7 @@ def main():
     parser.add_argument('--detail', action='store_true', help='with --table: the memory files by name and the largest mappings')
     args = parser.parse_args()
     if not args.no_build:
-        native_app.build_headless_host(vulkan=False)
+        native_app.build_headless_host(opengl=False)
     drive = WORK / 'c'
     prepare(drive)
     try:

@@ -26,7 +26,7 @@ from png_reader import read_png  # noqa: E402
 
 def main():
     if '--no-build' not in sys.argv:
-        native_app.build_headless_host(vulkan=False)
+        native_app.build_headless_host(opengl=False)
     pristine = win98_c.use_pristine()
     out = neo98.output_directory('launch-pointer')
     shutil.rmtree(out, ignore_errors=True)

@@ -6,14 +6,14 @@ import platform
 import sys
 
 TARGETS = ('auto', 'linux-x64')
-GPUS = ('auto', 'vulkan', 'none')
+GPUS = ('auto', 'opengl', 'none')
 
 
 def add_arguments(parser):
     parser.add_argument('--target', choices=TARGETS, default='auto',
                         help='build/run: host target; auto uses this machine; cross compilation is unavailable')
     parser.add_argument('--gpu', choices=GPUS, default='auto',
-                        help='build/run: Vulkan and OpenGL, or none, which leaves hardware 3D out; CLI uses none')
+                        help='build/run: OpenGL, or none, which leaves hardware 3D out; CLI uses none')
 
 
 def resolve(target='auto', gpu='auto', *, cli=False):
@@ -29,14 +29,13 @@ def resolve(target='auto', gpu='auto', *, cli=False):
         if gpu not in ('auto', 'none'):
             raise RuntimeError('The CLI build has no GPU backend; use --gpu none or omit --gpu')
         return local, 'none'
-    selected = gpu if gpu != 'auto' else os.environ.get('NEO98_GPU') or 'vulkan'
-    if selected not in ('vulkan', 'none'):
-        raise RuntimeError(f'GPU backend {selected!r} is unavailable; choose vulkan or none')
-    return local, selected
+    if gpu == 'auto':   # as host_gpu.h reads it
+        gpu = 'none' if os.environ.get('NEO98_GPU') == 'none' else 'opengl'
+    return local, gpu
 
 
 def configure(target='auto', gpu='auto', *, cli=False):
     target, gpu = resolve(target, gpu, cli=cli)
     os.environ['NEO98_GPU'] = gpu
-    os.environ['NEO98_WITH_VULKAN'] = '1' if gpu == 'vulkan' else '0'
+    os.environ['NEO98_WITH_OPENGL'] = '1' if gpu == 'opengl' else '0'
     return target, gpu

@@ -21,9 +21,6 @@ neo98_bundle=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export NEO98_APP_MODE=1
 export NEO98_DOSBOX_CORE="$neo98_bundle/usr/lib/neo98/libdosbox-pure.so"
 export NEO98_SETUP_SCRIPT="$neo98_bundle/usr/share/neo98/setup/tools/linux_setup.py"
-if [ -f "$neo98_bundle/usr/lib/neo98/libshaderc.so.1" ]; then
-    export NEO98_SHADERC_LIBRARY="$neo98_bundle/usr/lib/neo98/libshaderc.so.1"
-fi
 if [ "${1-}" = --open ]; then
     shift
     if [ "$#" -gt 0 ]; then
@@ -48,7 +45,7 @@ DESKTOP_LIBRARIES = (
     'libutil.so', 'libstdc++', 'libgcc_s', 'libatomic', 'libgtk-3', 'libgdk', 'libatk', 'libatspi', 'libcairo',
     'libpango', 'libharfbuzz', 'libfontconfig', 'libfreetype', 'libglib-2', 'libgobject', 'libgio', 'libgmodule',
     'libX', 'libxcb', 'libxkbcommon', 'libwayland', 'libdbus', 'libsystemd', 'libGL', 'libEGL', 'libOpenGL',
-    'libvulkan', 'libdrm', 'libgbm', 'libasound', 'libpulse', 'libepoxy', 'libfribidi', 'libthai', 'libdatrie',
+    'libdrm', 'libgbm', 'libasound', 'libpulse', 'libepoxy', 'libfribidi', 'libthai', 'libdatrie',
     'libgraphite2', 'libpng16', 'libz.so', 'libexpat', 'libffi', 'libpcre2', 'libmount', 'libblkid',
     'libselinux', 'libbrotli', 'libbz2', 'liblcms2', 'libpixman', 'libglycin', 'libseccomp', 'libuuid',
     'libudev', 'libinput', 'libgudev', 'libevdev', 'libmtdev', 'libwacom', 'libmvec')
@@ -86,14 +83,13 @@ def bundle_libraries(binaries, libraries):
 
 def package(no_build=False):
     if not no_build:
-        build_host(vulkan=os.environ.get('NEO98_WITH_VULKAN', '1') == '1')
+        build_host(opengl=os.environ.get('NEO98_WITH_OPENGL', '1') == '1')
         build_fast('neo98_cli.cpp', 'neo98-cli')
     from check_release_embedded import check_dependencies
     for name in ('neo98-host', 'neo98-cli'):
         binary = ROOT / 'build/native-app' / name
         if b'uc_open' in binary.read_bytes():
-            # The package may carry Apache-2.0 shaderc only because nothing in
-            # it is GPLv2-only; Unicorn is, so it must never be in here.
+            # It is only for ARM64.
             raise RuntimeError(f'{name} contains Unicorn; the Linux package must not')
         import json
         dependencies = Path(str(binary) + '.dependencies.json')
@@ -111,16 +107,6 @@ def package(no_build=False):
     shutil.copy2(core_dylib(), libraries / 'libdosbox-pure.so')
     bundle_libraries([binaries / 'neo98-host', binaries / 'neo98-cli',
                       libraries / 'libdosbox-pure.so'], libraries)
-    # The Vulkan renderer loads shaderc by name while a game runs. The package
-    # carries it when the build machine has it. Nothing in the package is
-    # GPLv2-only (there is no Unicorn on Linux), so the package as a whole is
-    # distributed under the GPL version 3, which accepts Apache-2.0 shaderc.
-    candidates = [ROOT / 'build/toolchain/usr/lib/x86_64-linux-gnu/libshaderc.so.1',
-                  Path('/usr/lib/x86_64-linux-gnu/libshaderc.so.1')]
-    if os.environ.get('NEO98_SYSROOT'):
-        candidates.insert(0, Path(os.environ['NEO98_SYSROOT']) / 'usr/lib/x86_64-linux-gnu/libshaderc.so.1')
-    shaderc = next((p for p in candidates if p.is_file()), None)
-    if shaderc: shutil.copy2(shaderc, libraries / 'libshaderc.so.1')
 
     for name in SETUP_FILES: shutil.copy2(ROOT / 'tools' / name, scripts / name)
     shutil.copytree(ROOT / 'tools/direct_setup', scripts / 'direct_setup', ignore=shutil.ignore_patterns('__pycache__'))

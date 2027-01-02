@@ -83,12 +83,12 @@ def main():
         '--directory', 'C:\\NO-SUCH-FOLDER', '--ram-drive', '--no-registry-file'],
         env=env, input=b'', capture_output=True, timeout=30)
     assert absent.returncode == 7 and b'Could not open guest working directory: C:\\NO-SUCH-FOLDER' in absent.stderr, absent.stderr
-    assert all(name not in dependencies for name in ('unicorn', 'fex', 'sdl', 'vulkan', 'gtk', 'gdk')), dependencies
+    assert all(name not in dependencies for name in ('unicorn', 'fex', 'sdl', 'opengl', 'gtk', 'gdk')), dependencies
     report = {'status': 'PASS', 'engine': 'native', 'guest_exit_code': result.returncode,
               'checks': ['hardware executes own PE32', 'stdin', 'stdout', 'stderr', 'UTF-8 and OEM text',
                          'input exceeding the console queue', 'EOF', 'line endings', 'exit code', 'limit of open files', 'explicit drive C overrides default',
                          'start directory'],
-              'dependencies_exclude': ['FEX', 'Unicorn', 'SDL', 'Vulkan', 'GTK', 'GDK']}
+              'dependencies_exclude': ['FEX', 'Unicorn', 'SDL', 'OpenGL', 'GTK', 'GDK']}
     (out / 'cli-results.json').write_text(json.dumps(report, indent=2) + '\n')
     print('LINUX CLI PASS: native PE32, stdin/stdout/stderr, UTF-8, long input, EOF, exit code 7, no emulator or GUI dependency')
 

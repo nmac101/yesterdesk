@@ -106,7 +106,7 @@ def main():
         parser.error(str(error))
     if args.build_only:
         from native_app import build_host
-        print(f'Host {target}, GPU {gpu}: {build_host(vulkan=gpu == "vulkan")}', flush=True)
+        print(f'Host {target}, GPU {gpu}: {build_host(opengl=gpu == "opengl")}', flush=True)
         return 0
     folder = win98_c.require()
     drives = []
@@ -143,7 +143,7 @@ def main():
         drives.append('--no-registry-file')
     from app_programs import application
     from native_app import build_host
-    binary = ROOT / 'build/native-app/neo98-host' if args.no_build else build_host(vulkan=gpu == 'vulkan')
+    binary = ROOT / 'build/native-app/neo98-host' if args.no_build else build_host(opengl=gpu == 'opengl')
     # The system font: the file the import tools make, or else the drive's
     # VGAFIX.FON by its guest path, as the app names it.
     font = str(win98_c.SYSTEM_FONT) if win98_c.SYSTEM_FONT.is_file() else 'C:\\WINDOWS\\FONTS\\VGAFIX.FON'

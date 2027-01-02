@@ -1,31 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Host selection for the existing Gpu::Backend contract.
+// The Gpu::Backend of the host: OpenGL, or none.
 #pragma once
 #include <cstdlib>
 #include <cstring>
-#ifdef NEO98_WITH_VULKAN
+#ifdef NEO98_WITH_OPENGL
 #include "../src/gpu_backend.h"
 #include "host_opengl.h"
-#include "host_vulkan.h"
 #endif
 namespace HostGpu
 {
-// NEO98_GPU: auto (or unset), vulkan, opengl or none.
+// NEO98_GPU=none leaves it out; any other value is OpenGL.
 inline Gpu::Backend *Install()
 {
+#ifdef NEO98_WITH_OPENGL
     const char *wanted = getenv("NEO98_GPU");
-    if (wanted && !strcmp(wanted, "none")) return nullptr;
-#if defined(NEO98_WITH_VULKAN)
-    if (wanted && !strcmp(wanted, "opengl")) return HostOpenGL::Install();
-    if (wanted && strcmp(wanted, "auto") && strcmp(wanted, "vulkan")) return nullptr;
-    // A graphics card before the processor (llvmpipe), Vulkan before OpenGL.
-    auto on_card = [](Gpu::Backend *b) { return b && !strstr(b->Name(), "llvmpipe") && !strstr(b->Name(), "softpipe") && !strstr(b->Name(), "Software"); };
-    auto *vulkan = HostVulkan::Install();
-    if (on_card(vulkan) || (wanted && !strcmp(wanted, "vulkan"))) return vulkan;
-    auto *opengl = HostOpenGL::Install();
-    return on_card(opengl) ? opengl : vulkan;
-#else
-    return nullptr;
+    if (!wanted || strcmp(wanted, "none")) return HostOpenGL::Install();
 #endif
+    return nullptr;
 }
 }

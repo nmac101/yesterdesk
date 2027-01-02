@@ -47,8 +47,7 @@ constexpr char DisplayModes[] = "8,640,480 16,640,480 24,640,480 32,640,480 8,80
 constexpr char DisplayDriverFile[] = "framebuf.drv";
 constexpr char DisplayVdd[] = "*vdd,*vflatd";
 // What a mini driver writes under INFO of its driver key and the DirectX
-// diagnosis shows: the pictures are drawn with Metal on the Mac, with Vulkan
-// on Linux.
+// diagnosis shows.
 constexpr char DisplayChip[] = "Super VGA (" NEO98_HARDWARE_GPU ")";
 constexpr char DisplayDac[] = "Internal";
 constexpr char DisplayRevision[] = "1";

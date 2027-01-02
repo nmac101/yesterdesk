@@ -4,13 +4,9 @@
 #include <string>
 #include <utility>
 #include <vector>
-namespace HostVulkan::Program
+namespace HostOpenGL::Program
 {
-bool Available();
-bool Translate(const unsigned *tokens, unsigned count, bool pixel, bool wbuffer, std::string &source,
-               std::string &error, bool flat = false);
-bool Compile(const std::string &source, bool pixel, std::vector<unsigned> &words, std::string &error);
-// The same program as statements of GLSL 1.20 for a card of 2005: registers are
+// A shader of Direct3D 8 or 9 as statements of GLSL 1.20 for a card of 2005: registers are
 // plain variables, constants are read where they lie (vk[] or pk[], up to
 // K_LAST), and loops and branches await their constants (Flow120).
 struct Glsl120
@@ -23,5 +19,5 @@ struct Glsl120
 };
 bool Translate120(const unsigned *tokens, unsigned count, bool pixel, Glsl120 &out, std::string &error);
 std::string Flow120(const std::string &body, const int (*integers)[4], const unsigned *booleans);
-std::string Helpers120();
-} // namespace HostVulkan::Program
+extern const char Helpers120[];
+} // namespace HostOpenGL::Program

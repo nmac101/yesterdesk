@@ -76,7 +76,7 @@ struct DitherChannel
         return ((32 * v8 * levels + 255 * (2 * threshold + 1)) / (32 * 255)) << shift;
     }
 };
-// `rgba`: red is the lowest byte of a pixel (Vulkan), not blue (Metal).
+// `rgba`: red is the lowest byte of a pixel (OpenGL), not blue.
 inline void FromBgraDithered(const Gpu::Surface &s, const unsigned *in, bool rgba = false)
 {
     const unsigned red_at = rgba ? 0 : 16, blue_at = rgba ? 16 : 0;

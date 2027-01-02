@@ -244,13 +244,6 @@ int main(int argc, char **argv)
     if (options.safe_mode) options.desktop_width = 640, options.desktop_height = 480;
     if (options.fullscreen || options.desktop_width)
         options.seamless = false;
-#ifndef NEO98_WITH_VULKAN
-    if (getenv("NEO98_GPU") && !strcmp(getenv("NEO98_GPU"), "vulkan"))
-    {
-        fprintf(stderr, "This build has no Vulkan support. Build with python3 neo98.py build --gpu vulkan.\n");
-        return 1;
-    }
-#endif
     signal(SIGINT, Signal);
     signal(SIGTERM, QuitSignal);
     signal(SIGHUP, QuitSignal);
@@ -434,22 +427,15 @@ int main(int argc, char **argv)
             LinuxGtk::Close();
         }
     } gtk_end;
-#ifdef NEO98_WITH_VULKAN
-    // Who shows full-screen pictures without the way through guest memory.
-    bool vulkan_desktop = false, opengl_desktop = false;
-    if (gpu_backend && !strncmp(gpu_backend->Name(), "Vulkan", 6) &&
-        !(getenv("NEO98_VULKAN_PRESENT") && !strcmp(getenv("NEO98_VULKAN_PRESENT"), "copy")))
-    {
-        SDL_SysWMinfo wm; SDL_VERSION(&wm.version);
-        if (SDL_GetWindowWMInfo(window.get(), &wm) && wm.subsystem == SDL_SYSWM_X11)
-            vulkan_desktop = HostVulkan::AttachX11(wm.info.x11.display, wm.info.x11.window);
-    }
-    if (gpu_backend && !strncmp(gpu_backend->Name(), "OpenGL", 6) && !getenv("YESTERDESK_NO_SCANOUT"))
+#ifdef NEO98_WITH_OPENGL
+    // Whether full-screen pictures go to the screen without the way through guest memory.
+    bool opengl_desktop = false;
+    if (gpu_backend && !getenv("YESTERDESK_NO_SCANOUT"))
     {
         SDL_SysWMinfo wm; SDL_VERSION(&wm.version);
         opengl_desktop = SDL_GetWindowWMInfo(window.get(), &wm) && wm.subsystem == SDL_SYSWM_X11 && HostOpenGL::AttachX11(wm.info.x11.window);
     }
-    bool scanout_enabled = vulkan_desktop || opengl_desktop;
+    bool scanout_enabled = opengl_desktop;
     if (opengl_desktop)
     {
         User::SetHostGammaProvider(HostOpenGL::SetGamma);
@@ -458,12 +444,7 @@ int main(int argc, char **argv)
             return *static_cast<bool *>(context) && HostOpenGL::CanPresent(bits);
         });
     }
-    if (vulkan_desktop)
-        User::SetHostScanoutProvider(&scanout_enabled, [](void *context, const unsigned char *bits, bool read) {
-            if (read) { HostVulkan::ReadScanout(bits); return true; }
-            return *static_cast<bool *>(context) && HostVulkan::CanPresent(bits);
-        });
-    struct VulkanEnd { ~VulkanEnd() { User::SetHostScanoutProvider(nullptr, nullptr); User::SetHostGammaProvider(nullptr); HostVulkan::Detach(); if (opengl) HostOpenGL::Detach(); } bool opengl; } vulkan_end{opengl_desktop};
+    struct OpenGLEnd { ~OpenGLEnd() { User::SetHostScanoutProvider(nullptr, nullptr); User::SetHostGammaProvider(nullptr); if (attached) HostOpenGL::Detach(); } bool attached; } opengl_end{opengl_desktop};
 #endif
     LinuxHost::Seamless seamless;
     if (options.seamless && !seamless.Supported(window.get()))
@@ -2169,8 +2150,8 @@ int main(int argc, char **argv)
             SDL_ShowCursor(mouse_in_guest && !last_console ? SDL_DISABLE : SDL_ENABLE);
         }
         const auto render_begin = frame_stats ? std::chrono::steady_clock::now() : start;
-#ifdef NEO98_WITH_VULKAN
-        scanout_enabled = (vulkan_desktop || opengl_desktop) && !seamless_enabled;
+#ifdef NEO98_WITH_OPENGL
+        scanout_enabled = opengl_desktop && !seamless_enabled;
 #endif
         texture_dirty |= User::Render();
         if (frame_stats)
@@ -2327,26 +2308,7 @@ int main(int argc, char **argv)
         if ((texture_dirty || display_dirty || uncovered) && now - last_present >= present_interval)
         {
             bool gpu_shown = false;
-#ifdef NEO98_WITH_VULKAN
-            if (!pixels && vulkan_desktop && !machine_paused)
-            {
-                int output_width = 0, output_height = 0;
-                SDL_GetWindowSize(window.get(), &output_width, &output_height);
-                if (HostVulkan::Present(User::ScanoutBits(), output_width, output_height, width, height))
-                {
-                    ++gpu_presentations;
-                    gpu_shown = true;
-                }
-                else
-                {
-                    fprintf(stderr, "NEO98 Vulkan presentation falls back to CPU image\n");
-                    scanout_enabled = vulkan_desktop = false;
-                    User::SetHostScanoutProvider(nullptr, nullptr);
-                    HostVulkan::Detach();
-                }
-            }
-#endif
-#ifdef NEO98_WITH_VULKAN
+#ifdef NEO98_WITH_OPENGL
             if (!pixels && opengl_desktop && !machine_paused)
             {
                 int output_width = 0, output_height = 0;

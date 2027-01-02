@@ -109,8 +109,8 @@ def main():
     parser.add_argument('--host', type=Path, default=HOST, help='the windowed host, for the fault box')
     args = parser.parse_args()
     if not args.no_build:
-        native_app.build_headless_host(vulkan=False)
-        native_app.build_host(vulkan=False)
+        native_app.build_headless_host(opengl=False)
+        native_app.build_host(opengl=False)
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     drive = WORK / 'c'

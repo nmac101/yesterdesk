@@ -66,15 +66,13 @@ and what comes back when it frees something or ends, is in
 Everything a program draws ends up in Neo98's display driver. 2D drawing is
 done in software, the way Windows 98's own display drivers did it. Direct3D,
 OpenGL and Glide go to the GPU through one interface, `Gpu::Backend` in
-`src/gpu_backend.h`: through Vulkan (`tools/host_vulkan.cpp`), or through OpenGL 2.1
-(`tools/host_opengl.cpp`) where the graphics card has no Vulkan driver.
+`src/gpu_backend.h`, which `tools/host_opengl.cpp` draws with OpenGL 2.1.
 
 A picture the GPU drew stays there as long as no program reads its bytes. For
-a full-screen program on Linux it then goes to the screen without a copy
-through memory (`tools/vulkan_present.h`): into the X11 window. Where the pointer, a gamma
-ramp or an overlay lies over it, and where the display does not take the
-buffer, the picture is read back and drawn by the CPU.
-`NEO98_VULKAN_PRESENT=copy` always does that.
+a full-screen program it then goes to the screen without a copy through
+memory, in a window of its own over the X11 window (`HostOpenGL::Present`).
+Where the pointer or an overlay lies over it, the picture is read back and
+drawn by the CPU. `YESTERDESK_NO_SCANOUT=1` always does that.
 
 Sound from all programs is mixed in `src/sound*` and played through SDL. SDL
 also provides the window and input. In a window of its own, Neo98 has a GTK menu bar

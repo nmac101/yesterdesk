@@ -36,9 +36,9 @@ def main():
         __import__('test_support').skip(f'3DMark 2000 is not installed in {args.source_drive}')
     if args.host is None:
         # The host of this checkout. 3DMark needs Direct3D, which the Linux
-        # host has through its Vulkan backend (tools/host_gpu.h).
+        # host has through its OpenGL backend (tools/host_gpu.h).
         from native_app import build_host
-        args.host=ROOT/'build/native-app/neo98-host' if args.no_build else build_host(vulkan=True)
+        args.host=ROOT/'build/native-app/neo98-host' if args.no_build else build_host(opengl=True)
     out=ROOT/('build/3dmark2000-close' if args.close_only else 'build/3dmark2000-host');out.mkdir(exist_ok=True)
     drive,reg=first_logon.clone(out/'session')
     target=drive/relative;target.parent.mkdir(parents=True,exist_ok=True)

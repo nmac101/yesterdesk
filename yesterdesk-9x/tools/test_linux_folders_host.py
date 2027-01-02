@@ -42,7 +42,7 @@ def main():
     start.mkdir(parents=True)
     home.mkdir()
     binary = (args.binary or (ROOT / 'build/native-app/neo98-host' if args.no_build
-                              else build_host(name='neo98-host-vulkan', vulkan=True))).resolve()
+                              else build_host(name='neo98-host-opengl', opengl=True))).resolve()
     drive = plain_fixture.drive_for(out)
     plain_fixture.build('linux_folders_fixture.c', drive / 'PRINT.EXE', ('kernel32', 'user32'))
     env = dict(os.environ, HOME=str(home), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_DEADLINE='60',

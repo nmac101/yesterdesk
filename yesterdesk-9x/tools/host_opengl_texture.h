@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-namespace HostVulkan::Texture
+namespace HostOpenGL::Texture
 {
 inline unsigned Channel(unsigned v, unsigned mask, unsigned fallback = 0)
 {
@@ -408,4 +408,4 @@ struct FullPictures
         return true;
     }
 };
-} // namespace HostVulkan::Texture
+} // namespace HostOpenGL::Texture

@@ -3,7 +3,7 @@
 namespace Gpu { class Backend; }
 namespace HostOpenGL
 {
-// The renderer for graphics cards without Vulkan: OpenGL 2.1 with framebuffer
+// Direct3D, Glide and OpenGL of the programs on OpenGL 2.1 with framebuffer
 // objects, through GLX on a connection of its own. Null without either.
 Gpu::Backend *Install();
 // Full-screen pictures straight from the card, in a window of its own over the

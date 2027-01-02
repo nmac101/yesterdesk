@@ -229,7 +229,7 @@ def object_directory(content=False):
     return directory
 
 
-def build_test(source, name, *, prepare_assets=True, dos_vm=False, vulkan=None):
+def build_test(source, name, *, prepare_assets=True, dos_vm=False, opengl=None):
     # Sources include generated headers. Materialise the cheap ones even when
     # the caller asked to skip the generators, otherwise the compile fails and
     # the caller silently keeps whatever runner was built last.
@@ -252,10 +252,10 @@ def build_test(source, name, *, prepare_assets=True, dos_vm=False, vulkan=None):
     libraries = ['-ldl', '-pthread']
     # DOS probes use the same GPU selection as the desktop host. Without
     # this, NEO98_PROBE_GPU silently installs no backend.
-    with_vulkan = vulkan if vulkan is not None else dos_vm and os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
-    gpu_flags = ['-DNEO98_WITH_VULKAN'] if with_vulkan else []
-    if with_vulkan:
-        extra += vulkan_objects()
+    with_opengl = opengl if opengl is not None else dos_vm and os.environ.get('NEO98_WITH_OPENGL', '1') == '1'
+    gpu_flags = ['-DNEO98_WITH_OPENGL'] if with_opengl else []
+    if with_opengl:
+        extra += renderer_objects()
         libraries += RENDERER_LIBS
     extra += cpu_objects(FLAGS, out / 'object-cache')
     # Two tests may want the same runner at the same time: link to a private
@@ -366,7 +366,7 @@ def build_fast(source, name, *, compile_flags=(), link_flags=(), extra_inputs=()
     return binary
 
 
-def build_host(name='neo98-host', replaced=None, *, vulkan=None):
+def build_host(name='neo98-host', replaced=None, *, opengl=None):
     """Build the desktop host, tools/neo98_linux.cpp, optimised.
 
     replaced: {name of a source of src/: a changed copy of it}, for a host
@@ -380,13 +380,13 @@ def build_host(name='neo98-host', replaced=None, *, vulkan=None):
     cflags += gtk_flags
     libs += gtk_libs
     extra = []
-    # As the release package (tools/linux_app.py): Vulkan unless
-    # NEO98_WITH_VULKAN=0, so every test that builds the host gets the
+    # As the release package (tools/linux_app.py): OpenGL unless
+    # NEO98_WITH_OPENGL=0, so every test that builds the host gets the
     # same one and none replaces it with a host without a rasterizer.
-    with_vulkan = vulkan if vulkan is not None else os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
-    if with_vulkan:
-        extra = vulkan_objects()
-        cflags += ['-DNEO98_WITH_VULKAN']
+    with_opengl = opengl if opengl is not None else os.environ.get('NEO98_WITH_OPENGL', '1') == '1'
+    if with_opengl:
+        extra = renderer_objects()
+        cflags += ['-DNEO98_WITH_OPENGL']
         libs += RENDERER_LIBS
     from native_build import compile_objects
     extra += compile_objects(ROOT, [ROOT / 'tools/host_devices/linux.cpp'], [*FAST_FLAGS, *gtk_flags],
@@ -399,13 +399,13 @@ def build_host(name='neo98-host', replaced=None, *, vulkan=None):
                       replaced=replaced)
 
 
-def build_headless_host(*, vulkan=None):
+def build_headless_host(*, opengl=None):
     """neo98-headless, Windows without a window, which the tests drive
     (tools/neo98_headless.cpp). Not part of any package.
 
-    vulkan: as build_host, Vulkan unless NEO98_WITH_VULKAN=0."""
-    if vulkan is None:
-        vulkan = os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
+    opengl: as build_host, OpenGL unless NEO98_WITH_OPENGL=0."""
+    if opengl is None:
+        opengl = os.environ.get('NEO98_WITH_OPENGL', '1') == '1'
     from build_host_devices import build as build_hardware_manager
     from native_build import compile_objects
     build_hardware_manager()
@@ -415,9 +415,9 @@ def build_headless_host(*, vulkan=None):
     libs += ['-l:libgdk_pixbuf-2.0.so.0', '-lgio-2.0', '-lgobject-2.0', '-lglib-2.0']
     cache = ROOT / 'build/native-app/object-cache-fast'
     extra = compile_objects(ROOT, [ROOT / 'tools/host_devices/linux.cpp'], [*FAST_FLAGS, *gtk_flags], neo98.tool_environment(), cache)
-    if vulkan:
-        extra += vulkan_objects()
-        cflags += ['-DNEO98_WITH_VULKAN']
+    if opengl:
+        extra += renderer_objects()
+        cflags += ['-DNEO98_WITH_OPENGL']
         libs += [*RENDERER_LIBS, '-lX11']
     extra += dos_vm_objects(FAST_FLAGS, cache)
     cflags += ['-DNEO98_WITH_DOSBOX']
@@ -440,25 +440,23 @@ def linux_gtk_flags():
 
 
 # Mesa's driver calls the program's own drm functions (host_nouveau.h).
-RENDERER_LIBS = ['-lvulkan', '-Wl,--export-dynamic-symbol=drm*']
+RENDERER_LIBS = ['-Wl,--export-dynamic-symbol=drm*']
 
 
-def vulkan_objects():
-    """Compile the Linux renderer and runtime shader translator."""
-    from build_vulkan_shaders import generate
+def renderer_objects():
+    """The renderer and the translator of Direct3D's shaders."""
     from native_build import compile_objects
-    generate()
-    return compile_objects(ROOT, [ROOT / 'tools/host_vulkan.cpp', ROOT / 'tools/host_opengl.cpp', ROOT / 'tools/host_nouveau.cpp', ROOT / 'tools/vulkan_program.cpp',
+    return compile_objects(ROOT, [ROOT / 'tools/host_opengl.cpp', ROOT / 'tools/host_nouveau.cpp', ROOT / 'tools/host_opengl_program.cpp',
                                  ROOT / 'src/d3d_shader_msl.cpp'], FAST_FLAGS,
                            neo98.tool_environment(), ROOT / 'build/native-app/object-cache-fast')
 
 
-def build_probe(*, vulkan=False):
+def build_probe(*, opengl=False):
     """Build the headless native runner used for Linux graphics and app tests."""
-    if vulkan:
-        return build_fast('probe_application.cpp', 'neo98-probe-vulkan',
-                          compile_flags=['-DNEO98_WITH_VULKAN'], link_flags=RENDERER_LIBS,
-                          extra_inputs=vulkan_objects())
+    if opengl:
+        return build_fast('probe_application.cpp', 'neo98-probe-opengl',
+                          compile_flags=['-DNEO98_WITH_OPENGL'], link_flags=RENDERER_LIBS,
+                          extra_inputs=renderer_objects())
     return build_fast('probe_application.cpp', 'neo98-probe')
 
 

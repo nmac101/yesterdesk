@@ -29,19 +29,24 @@ class HostBuildOptions(unittest.TestCase):
 
     def test_linux_defaults(self):
         self.host('linux', 'x86_64')
-        self.assertEqual(options.configure(), ('linux-x64', 'vulkan'))
-        self.assertEqual(os.environ['NEO98_WITH_VULKAN'], '1')
+        self.assertEqual(options.configure(), ('linux-x64', 'opengl'))
+        self.assertEqual(os.environ['NEO98_WITH_OPENGL'], '1')
 
     def test_explicit_gpu_overrides_environment(self):
         self.host('linux', 'x86_64')
-        os.environ['NEO98_GPU'] = 'vulkan'
+        os.environ['NEO98_GPU'] = 'opengl'
         self.assertEqual(options.configure('linux-x64', 'none'), ('linux-x64', 'none'))
-        self.assertEqual(os.environ['NEO98_WITH_VULKAN'], '0')
+        self.assertEqual(os.environ['NEO98_WITH_OPENGL'], '0')
 
     def test_auto_gpu_uses_environment(self):
         self.host('linux', 'x86_64')
         os.environ['NEO98_GPU'] = 'none'
         self.assertEqual(options.resolve(), ('linux-x64', 'none'))
+
+    def test_unknown_gpu_environment_is_opengl(self):
+        self.host('linux', 'x86_64')
+        os.environ['NEO98_GPU'] = 'vulkan'  # of an older installation
+        self.assertEqual(options.resolve(), ('linux-x64', 'opengl'))
 
     def test_cross_target_rejected(self):
         self.host('linux', 'x86_64')
@@ -51,14 +56,14 @@ class HostBuildOptions(unittest.TestCase):
 
     def test_cli_ignores_gpu_environment(self):
         self.host('linux', 'x86_64')
-        os.environ['NEO98_GPU'] = 'vulkan'
+        os.environ['NEO98_GPU'] = 'opengl'
         self.assertEqual(options.configure(cli=True), ('linux-x64', 'none'))
-        self.assertEqual(os.environ['NEO98_WITH_VULKAN'], '0')
+        self.assertEqual(os.environ['NEO98_WITH_OPENGL'], '0')
 
     def test_cli_explicit_gpu_rejected(self):
         self.host('linux', 'x86_64')
         with self.assertRaisesRegex(RuntimeError, 'CLI build has no GPU'):
-            options.resolve(gpu='vulkan', cli=True)
+            options.resolve(gpu='opengl', cli=True)
 
     def test_unsupported_architecture_rejected(self):
         self.host('linux', 'aarch64')

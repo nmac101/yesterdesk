@@ -2,7 +2,7 @@
 #include "../src/direct3d_state.h"
 #include "../src/gpu_backend.h"
 #include "host_gpu.h"
-#include "vulkan_texture.h"
+#include "host_opengl_texture.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -27,12 +27,12 @@ static void Test16(unsigned green_bits)
     surface.g_mask = green_bits == 6 ? 0x7e0 : 0x3e0;
     surface.b_mask = 0x1f;
     std::vector<unsigned char> decoded;
-    assert(HostVulkan::Texture::Decode(surface, decoded));
+    assert(HostOpenGL::Texture::Decode(surface, decoded));
     for (unsigned v = 0; v < 65536; ++v)
     {
-        assert(decoded[v * 4] == HostVulkan::Texture::Channel(v, surface.r_mask));
-        assert(decoded[v * 4 + 1] == HostVulkan::Texture::Channel(v, surface.g_mask));
-        assert(decoded[v * 4 + 2] == HostVulkan::Texture::Channel(v, surface.b_mask));
+        assert(decoded[v * 4] == HostOpenGL::Texture::Channel(v, surface.r_mask));
+        assert(decoded[v * 4 + 1] == HostOpenGL::Texture::Channel(v, surface.g_mask));
+        assert(decoded[v * 4 + 2] == HostOpenGL::Texture::Channel(v, surface.b_mask));
         assert(decoded[v * 4 + 3] == 255);
     }
     // All 256 channel intensities, with different red/green/blue values.
@@ -43,9 +43,9 @@ static void Test16(unsigned green_bits)
         decoded[v * 4 + 2] = (v * 17) & 255;
     }
     if (green_bits == 6)
-        HostVulkan::Texture::Encode16<6>(decoded.data(), surface);
+        HostOpenGL::Texture::Encode16<6>(decoded.data(), surface);
     else
-        HostVulkan::Texture::Encode16<5>(decoded.data(), surface);
+        HostOpenGL::Texture::Encode16<5>(decoded.data(), surface);
     for (unsigned y = 0; y < 256; ++y)
     {
         for (unsigned x = 0; x < 256; ++x)
@@ -77,9 +77,9 @@ static void TestSignedBytesDecode()
     surface.bump = true;
     assert(surface.SignedBytes());
     std::vector<unsigned char> decoded;
-    assert(HostVulkan::Texture::Decode(surface, decoded));
+    assert(HostOpenGL::Texture::Decode(surface, decoded));
     assert(decoded[0] == 1 && decoded[1] == 128 && decoded[2] == 255 && decoded[3] == 1);
-    puts("VULKAN SIGNED BYTES DECODE PASS: u, v, w and q of Q8W8V8U8 biased");
+    puts("OPENGL SIGNED BYTES DECODE PASS: u, v, w and q of Q8W8V8U8 biased");
 }
 // Pixel shader 1.0 runs like 1.1, and a Q8W8V8U8 texture reaches a shader
 // with all four channels signed, as on the Mac.
@@ -88,7 +88,7 @@ static void TestSignedBytesShader(Gpu::Backend &gpu)
     assert(gpu.SignedByteTextures());
     if (!gpu.PixelShaders())
     {
-        puts("VULKAN SIGNED BYTES SHADER SKIP: no pixel shaders (libshaderc.so.1)");
+        puts("OPENGL SIGNED BYTES SHADER SKIP: no pixel shaders");
         return;
     }
     struct Textured
@@ -157,7 +157,7 @@ static void TestSignedBytesShader(Gpu::Backend &gpu)
     assert(color == 0xff0000);
     gpu.Release(surface.bits, pixels.size() * 4);
     gpu.Release(texture.bits, texels.size() * 4);
-    puts("VULKAN SIGNED BYTES SHADER PASS: ps.1.0, and u, v, w of Q8W8V8U8 signed in ps.1.1");
+    puts("OPENGL SIGNED BYTES SHADER PASS: ps.1.0, and u, v, w of Q8W8V8U8 signed in ps.1.1");
 }
 static void TestBatches(Gpu::Backend &gpu)
 {
@@ -380,7 +380,7 @@ static void TestPrimitiveRanges(Gpu::Backend &gpu)
         assert(pixels == expected);
     }
     gpu.Release(surface.bits, pixels.size() * sizeof(unsigned));
-    puts("VULKAN PRIMITIVE RANGES PASS: six topologies, shared buffer, offsets, empty draws, bounds");
+    puts("OPENGL PRIMITIVE RANGES PASS: six topologies, shared buffer, offsets, empty draws, bounds");
 }
 static void TestPackedClip(Gpu::Backend &gpu)
 {
@@ -432,7 +432,7 @@ static void TestPackedClip(Gpu::Backend &gpu)
         }
     }
     gpu.Release(surface.bits,pixels.size()*4); gpu.Release(texture.bits,sizeof(texels));
-    puts("VULKAN PACKED CLIP PASS: general-path comparison, colours, perspective UVs, two textures, indices");
+    puts("OPENGL PACKED CLIP PASS: general-path comparison, colours, perspective UVs, two textures, indices");
 }
 static void TestClippedSky(Gpu::Backend &gpu)
 {
@@ -473,7 +473,7 @@ static void TestClippedSky(Gpu::Backend &gpu)
         }
     }
     gpu.Release(surface.bits,pixels.size()*4);
-    puts("VULKAN CLIPPED SKY PASS: indexed and expanded lists cover all viewport edges");
+    puts("OPENGL CLIPPED SKY PASS: indexed and expanded lists cover all viewport edges");
 }
 // Random states of the fixed function, each drawn twice: as they are, which the
 // OpenGL renderer leaves to the card (host_opengl_transform.h), and with a
@@ -575,7 +575,7 @@ static void TestTransformAlike(Gpu::Backend &gpu)
     assert(!wrong && lit > 1000);   // not all of it black
     gpu.Release(surface.bits, pixels.size() * 4);
     gpu.Release(image.bits, picture.size() * 4);
-    puts("VULKAN TRANSFORM PASS: 300 states come out alike from the card and the processor");
+    puts("OPENGL TRANSFORM PASS: 300 states come out alike from the card and the processor");
 }
 // The same for vertices that are on the screen already.
 static void TestReadyAlike(Gpu::Backend &gpu)
@@ -642,13 +642,13 @@ static void TestReadyAlike(Gpu::Backend &gpu)
     assert(lit > 50000 && wrong * 500 < lit);
     gpu.Release(surface.bits, pixels.size() * 4);
     gpu.Release(image.bits, picture.size() * 4);
-    puts("VULKAN READY VERTICES PASS: 200 states come out alike from the card and the processor");
+    puts("OPENGL READY VERTICES PASS: 200 states come out alike from the card and the processor");
 }
 // Points: sizes of the state and of the vertex, distance, limits, and the
 // picture of a point sprite the right way up, by every way vertices go.
 static void TestPoints(Gpu::Backend &gpu)
 {
-    if (gpu.Limit(Gpu::Backend::Capability::PointSize, 1) < 32) { puts("VULKAN POINTS SKIP: no larger points"); return; }
+    if (gpu.Limit(Gpu::Backend::Capability::PointSize, 1) < 32) { puts("OPENGL POINTS SKIP: no larger points"); return; }
     struct Vertex { float x, y, z, rhw, size; unsigned diffuse; };
     struct World { float x, y, z, size; unsigned diffuse; };
     auto bits = [](float f) { unsigned r; memcpy(&r, &f, 4); return r; };
@@ -722,7 +722,7 @@ static void TestPoints(Gpu::Backend &gpu)
         }
     gpu.Release(surface.bits, pixels.size() * 4);
     gpu.Release(image.bits, sizeof picture);
-    puts("VULKAN POINTS PASS: sizes, distance, limits and sprites, by every way of the vertices");
+    puts("OPENGL POINTS PASS: sizes, distance, limits and sprites, by every way of the vertices");
 }
 // Lights with numbers past those of the state: on, off, changed, and more of
 // them than there are shared places.
@@ -775,7 +775,7 @@ static void TestAlphaFunctions(Gpu::Backend &gpu)
             }
         }
     gpu.Release(surface.bits, pixels.size() * 4);
-    puts("VULKAN ALPHA FUNCTIONS PASS: every value of alpha with every function");
+    puts("OPENGL ALPHA FUNCTIONS PASS: every value of alpha with every function");
 }
 static void TestLightNumbers()
 {
@@ -795,7 +795,7 @@ static void TestLightNumbers()
     assert((on() == std::vector<unsigned>{5, 94, 189}));
     const float red = 7; memcpy(data + 4, &red, 4); table.Set(*state, 94, data);
     assert((on() == std::vector<unsigned>{5, 7, 189}));
-    puts("VULKAN LIGHT NUMBERS PASS: every number of a light works");
+    puts("OPENGL LIGHT NUMBERS PASS: every number of a light works");
 }
 // A vertex buffer that a renderer may keep on the card, changed without a word:
 // all of it, then only its last vertex, then at every draw.
@@ -832,7 +832,7 @@ static void TestKeptBuffer(Gpu::Backend &gpu)
         assert(std::abs(int(pixels[7] & 255) - int(last * 2 + 40)) <= 2);
     }
     gpu.Release(surface.bits, sizeof pixels);
-    puts("VULKAN KEPT BUFFER PASS: a buffer changed without a word is drawn as it is");
+    puts("OPENGL KEPT BUFFER PASS: a buffer changed without a word is drawn as it is");
 }
 // Small draws of one buffer, in between others with another state, texture or
 // place: the picture is the same whether those that follow each other are drawn
@@ -903,7 +903,7 @@ static void TestJoinedDraws(Gpu::Backend &gpu)
         }
     gpu.Release(surface.bits, pixels.size() * 4);
     for (auto &t : texture) gpu.Release(t.bits, 16);
-    puts("VULKAN JOINED DRAWS PASS: 60 pictures of draws that follow each other");
+    puts("OPENGL JOINED DRAWS PASS: 60 pictures of draws that follow each other");
 }
 // D3DRENDERSTATE_DITHERENABLE on a 16-bit target: a colour between two steps
 // becomes a mix of both, also when the picture is read again after a draw
@@ -951,7 +951,7 @@ static void TestAddedPieces(Gpu::Backend &gpu)
     }
     gpu.Forget(77, 1);
     gpu.Forget(77, 2);
-    puts("VULKAN ADDED PIECES PASS: one clear, forty pieces read back in between");
+    puts("OPENGL ADDED PIECES PASS: one clear, forty pieces read back in between");
 }
 static void TestDither(Gpu::Backend &gpu)
 {
@@ -1575,7 +1575,7 @@ int main()
     gpu->DrawGlide(Gpu::TriangleList, gv, 3, glide);
     finish();
     assert(pixels[16 * 64 + 16] == 0xff);
-    printf("VULKAN PASS: %s, triangle, clears, CPU writes, RGB565, blend, alpha, depth, stencil, textures, "
+    printf("OPENGL PASS: %s, triangle, clears, CPU writes, RGB565, blend, alpha, depth, stencil, textures, "
            "generations, multitexture, DXT1, fog, lighting, indices, Glide "
            "combine/texture/chroma/alpha/Z/W/fog/blend/masks\n",
            gpu->Name());

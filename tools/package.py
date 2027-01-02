@@ -16,7 +16,7 @@ sys.path.insert(0, str(PART_9X / 'tools'))
 import yesterdesk_qt_style
 
 DEPENDS = ('libc6 (>= 2.38)', 'libstdc++6 (>= 13.2)', 'libgtk-3-0t64', 'libx11-6', 'libxext6', 'libxrandr2',
-           'libxcursor1', 'libxi6', 'libxfixes3', 'libxss1', 'libxtst6', 'libxcomposite1', 'libxdamage1', 'libpulse0', 'libasound2t64', 'libgl1', 'libudev1', 'libxkbcommon0', 'libvulkan1', 'zlib1g',
+           'libxcursor1', 'libxi6', 'libxfixes3', 'libxss1', 'libxtst6', 'libxcomposite1', 'libxdamage1', 'libpulse0', 'libasound2t64', 'libgl1', 'libudev1', 'libxkbcommon0', 'zlib1g',
            'dbus-daemon', 'dbus-user-session', 'x11-xserver-utils', 'xauth', 'libpam-runtime', 'python3')
 DEPENDS_9X = ('libx11-xcb1',)
 # Its Wine, its window manager and what makes its files.

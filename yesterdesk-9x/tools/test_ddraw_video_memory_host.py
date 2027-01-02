@@ -6,15 +6,15 @@ The fixture makes and releases surfaces worth twice the video memory, one at
 a time, and compares the free count before and after.
 
 Video memory is the display driver's, and the driver has it only with a GPU
-backend (Metal on the Mac, Vulkan on Linux). A host without one (a
+backend (OpenGL). A host without one (a
 --gpu none build, NEO98_GPU=none) gives DirectDraw no driver of its own, and
 the test is skipped there.
 
     python3 tools/test_ddraw_video_memory_host.py [--no-build] [HOST]
 
 HOST is build/native-app/neo98-host unless named; the test never builds it.
-On Linux a Vulkan host is, for example, the one test_d3d_stage_binding_host.py
-builds, build/native-app/neo98-host-vulkan.
+A host with OpenGL is, for example, the one test_d3d_stage_binding_host.py
+builds, build/native-app/neo98-host-opengl.
 """
 if __name__ == '__main__':
     import shutil as _shutil, sys as _sys
@@ -55,7 +55,7 @@ def main():
     assert result.returncode == 0 and 'exited code=0' in result.stdout, result.stdout[-2200:]
     if 'DDRAW VIDEO MEMORY none' in result.stdout:
         skip(f'{binary.name} has no GPU backend, so DirectDraw has no driver and no video memory '
-             '(build with Vulkan, or name such a host)')
+             '(build with OpenGL, or name such a host)')
     assert 'DDRAW VIDEO MEMORY returned' in result.stdout, result.stdout[-2200:]
     print('DDRAW VIDEO MEMORY PASS: released surfaces give their memory back')
 

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The fixed function's vertices on the card: a GLSL 1.20 vertex shader for the
 // state of a draw and its constants, by the rules of Fixed::Convert
-// (vulkan_fixed.h), which does the same on the processor.
+// (host_opengl_fixed.h), which does the same on the processor.
 #pragma once
-#include "vulkan_fixed.h"
+#include "host_opengl_fixed.h"
 #include <string>
 #include <vector>
 namespace HostOpenGL::Transform
 {
-namespace Fixed = HostVulkan::Fixed;
 using Fixed::Vec;
 constexpr unsigned Words = 5;   // of a shader's key
 enum : unsigned { Lit = 1, Shines = 2, LocalViewer = 4, Normalize = 8, RangeFog = 16, EyeDepth = 32, Planes = 64,

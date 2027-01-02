@@ -26,7 +26,7 @@ Install one or both: neither needs the other. `tools/` has what is for both: the
 This is for Windows 98; [yesterdesk-nt](yesterdesk-nt/docs/WINDOWS-VERSIONS.md) says what the others need.
 
 - A 64-bit x86 PC with Linux 5.11 or newer and X11: Debian 13, Ubuntu 24.04 or
-  later for the package. 3D needs OpenGL 2.1 or Vulkan.
+  later for the package. 3D needs OpenGL 2.1.
 - An image of the Windows 98 Second Edition CD that came with a PC (OEM), in
   English, German or Spanish, and its product key; or the drive C: of an
   installed Windows 98, as a folder or ZIP.
@@ -41,7 +41,6 @@ On Debian or Ubuntu:
 ```sh
 sudo apt install git make clang-18 llvm-18 lld-18 libsdl2-dev libgtk-3-dev libgtk2.0-dev \
     cmake ninja-build python3-venv pkg-config zlib1g-dev patchelf \
-    libvulkan-dev libshaderc-dev glslang-tools \
     libpipewire-0.3-dev libxcomposite-dev libxdamage-dev libx11-xcb-dev curl xz-utils \
     gcc-mingw-w64 golang-1.24-go libxcb1-dev libxcb-{randr,composite,damage,render,shape,xfixes,xtest}0-dev \
     libxcb-present-dev libxcursor-dev libxkbcommon-dev libgdk-pixbuf-2.0-dev librsvg2-common libpango1.0-dev

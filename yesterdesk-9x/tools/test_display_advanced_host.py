@@ -56,7 +56,7 @@ WORK = ROOT / 'build/display-advanced'
 # window of RUNDLL32 and of the fixture, which ask for the default place.
 # Advanced... of the page Settings is pressed from the keyboard: TAB from
 # Colors over Screen area to the button, and ENTER. Where it stands depends on
-# the rows of tabs: a host with Vulkan adds the page Glide (GLIDEPAG.DLL),
+# the rows of tabs: a host with OpenGL adds the page Glide (GLIDEPAG.DLL),
 # which puts the tabs into two rows and the button 18 pixels lower, below
 # the point the test clicked.
 PAGE = (10, 49, 390, 404)

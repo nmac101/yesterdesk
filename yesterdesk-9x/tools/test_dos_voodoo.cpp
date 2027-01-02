@@ -10,7 +10,7 @@
 int main()
 {
     auto *gpu = HostGpu::Install();
-    if (!gpu) { puts("SKIP no Vulkan device"); return 77; }
+    if (!gpu) { puts("SKIP no OpenGL 2.1"); return 77; }
     printf("DOS Voodoo backend: %s\n", gpu->Name());
     constexpr unsigned W = 8, H = 8, Pitch = DosVoodooReadback::Pitch;
     std::vector<unsigned short> buffers[4];

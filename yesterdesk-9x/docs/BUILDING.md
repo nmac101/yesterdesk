@@ -134,32 +134,18 @@ sudo apt install git make clang-18 llvm-18 lld-18 libsdl2-dev libgtk-3-dev libx1
     cmake ninja-build python3-venv pkg-config zlib1g-dev patchelf cabextract nasm
 export NEO98_LLVM_BIN=/usr/lib/llvm-18/bin
 python3 neo98.py setup --iso '/path/to/Windows 98 Second Edition.iso'
-python3 neo98.py run --gpu none
-```
-
-The window uses GTK and SDL 2 under X11.
-
-`--gpu none` leaves out 3D graphics. For 3D, install the Vulkan packages as
-well and drop `--gpu none`; Vulkan is the default on Linux:
-
-```sh
-sudo apt install libvulkan-dev libshaderc-dev glslang-tools mesa-vulkan-drivers
 python3 neo98.py run
 ```
 
+The window uses GTK and SDL 2 under X11. 3D graphics use OpenGL 2.1 with
+framebuffer objects; `--gpu none` leaves them out.
+
 `python3 neo98.py app --target linux-x64` packs everything into
-`build/Neo98.AppDir`, including shaderc, which the Vulkan renderer uses to
-compile shaders while a game runs. A graphics card without a Vulkan driver
-is used through OpenGL 2.1 with framebuffer objects instead, with the
-vertex and pixel shaders of Direct3D 8 and 9 (1.0 to 2.0). `NEO98_GPU=vulkan`, `opengl` or `none` in the
-environment chooses one. `YESTERDESK_NO_SCANOUT=1` shows full-screen games through
-guest memory instead of straight from the card. With OpenGL, `NEO98_GPU_THREAD=0` draws on the thread of the
+`build/Neo98.AppDir`. Direct3D has the vertex and pixel shaders of
+Direct3D 8 and 9 (1.0 to 2.0). `NEO98_GPU=none` in the environment turns 3D off;
+every other value is OpenGL. `YESTERDESK_NO_SCANOUT=1` shows full-screen games through
+guest memory instead of straight from the card. `NEO98_GPU_THREAD=0` draws on the thread of the
 program, and `NEO98_GPU_GATHER=0` hands each request to nouveau, the free driver for NVIDIA cards, to the kernel
 by itself. `--frame-limit none` does not hold games to the refresh rate of the monitor (docs/DISPLAY-MODE.md). `python3 ../tools/package.py 9x` (with `libgtk2.0-dev` for the file dialogs of GTK 2 programs, `qtbase5-dev` and `qt6-base-dev` for the look of Qt programs, and `libpipewire-0.3-dev`, `libxcomposite-dev` and `libxdamage-dev` for screen sharing) makes the .deb of it
 ([DESKTOP-SESSION.md](DESKTOP-SESSION.md)). It needs the same or a newer glibc
 than the machine that built it.
-
-shaderc is licensed under Apache 2.0, which works with the GPL version 3 but
-not with version 2. The x86-64 version contains no Unicorn, the only part
-that is limited to the GPL version 2, so a package with shaderc
-is distributed under the GPL version 3. Neo98's own license, GPL-2.0-or-later, allows both.

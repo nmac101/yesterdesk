@@ -53,7 +53,7 @@ def main():
     out.mkdir(parents=True)
     binary = args.binary or (ROOT / 'build/native-app/neo98-host' if args.no_build
                              else build_host() if sys.platform == 'darwin'
-                             else build_host(name='neo98-host-vulkan', vulkan=True))
+                             else build_host(name='neo98-host-opengl', opengl=True))
     drive = out / 'c'
     subprocess.run(['cp', *(['-c'] if sys.platform == 'darwin' else ['--reflink=auto']), '-R',
                     f'{tree.resolve()}/', str(drive)], check=True)

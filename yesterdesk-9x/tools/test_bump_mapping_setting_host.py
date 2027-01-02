@@ -39,7 +39,7 @@ def main():
     parser.add_argument('--binary', type=Path)
     args = parser.parse_args()
     binary = args.binary or (ROOT / 'build/native-app/neo98-host' if args.no_build
-                             else build_host(name='neo98-host-vulkan', vulkan=True))
+                             else build_host(name='neo98-host-opengl', opengl=True))
     seen = {}
     for name in ('WITH', 'NONE'):
         out = neo98.output_directory(f'bump-mapping-setting-{name.lower()}')

@@ -34,7 +34,7 @@ def main():
     parser.add_argument('--binary', type=Path)
     args = parser.parse_args()
     binary = args.binary or (ROOT / 'build/native-app/neo98-host' if args.no_build
-                             else build_host(name='neo98-host-vulkan', vulkan=True))
+                             else build_host(name='neo98-host-opengl', opengl=True))
     out = neo98.output_directory('opengl-function-twice')
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)

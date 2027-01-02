@@ -1,170 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Pixel shaders 1.1 to 1.4 through src/d3d_shader_msl.cpp and the Metal
-// compiler, with the backend's own shader source (HostMetal::CompilePixelShader).
-// The programs below use every instruction and modifier the translation
-// knows; each has to translate and compile. Built and run by
-// tools/test_d3d_shader_msl.py.
-#ifdef NEO98_SHADER_VULKAN
-#include "vulkan_program.h"
-#elif defined NEO98_SHADER_OPENGL
-#include "../src/gpu_backend.h"
+// Shaders of Direct3D 8 and 9 through src/d3d_shader_msl.cpp and the driver's
+// compiler (HostOpenGL::Compiles). The programs below use every instruction and
+// modifier the translation knows; each has to translate and compile. Built and
+// run by tools/test_opengl.py.
 #include "host_opengl.h"
-#include "host_vulkan.h"
-#include <cmath>
-#include <cstdlib>
-#else
-#include "host_metal.h"
-#endif
 #include "../src/d3d_shader_msl.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
-#ifdef NEO98_SHADER_VULKAN
-namespace HostMetal
-{
-static bool Compile(const unsigned *tokens, unsigned count, bool pixel, char *error, unsigned capacity)
-{
-    std::string source, message;
-    std::vector<unsigned> words;
-    const bool okay = HostVulkan::Program::Translate(tokens, count, pixel, false, source, message) &&
-                      HostVulkan::Program::Compile(source, pixel, words, message);
-    if (!okay) snprintf(error, capacity, "%s", message.c_str());
-    return okay;
-}
-static bool CompilePixelShader(const unsigned *tokens, unsigned count, char *error, unsigned capacity)
-{ return Compile(tokens, count, true, error, capacity); }
-static bool CompileVertexShader(const unsigned *tokens, unsigned count, char *error, unsigned capacity)
-{ return Compile(tokens, count, false, error, capacity); }
-}
-#elif defined NEO98_SHADER_OPENGL
-namespace HostMetal
-{
-// One picture of a shader: textures of `kind`, or with signed bump bytes for 4.
-static std::vector<unsigned> Picture(Gpu::Backend &gpu, const unsigned *tokens, unsigned count, bool pixel, unsigned kind)
-{
-    static unsigned long long key = 5000;
-    std::vector<unsigned> pixels(64 * 64);
-    Gpu::Surface target;
-    target.bits = reinterpret_cast<unsigned char *>(pixels.data());
-    target.width = target.height = 64;
-    target.pitch = 256;
-    target.bit_count = 32;
-    target.r_mask = 0xff0000;
-    target.g_mask = 0xff00;
-    target.b_mask = 0xff;
-    static std::vector<unsigned> texels(6 * 64);
-    for (unsigned i = 0; i < texels.size(); ++i) texels[i] = 0x60402010u + (i % 8) * 0x0c1810u + (i / 8 % 8) * 0x08040cu + (i / 64) * 0x100804u;
-    Gpu::Surface texture = target, faces[6];
-    texture.width = texture.height = 8;
-    texture.pitch = 32;
-    texture.a_mask = 0xff000000u;
-    texture.owner = 1;
-    texture.generation = 1 + kind;
-    texture.bump = kind == 4;
-    for (unsigned i = 0; i < 6; ++i) { faces[i] = texture; faces[i].bits = reinterpret_cast<unsigned char *>(texels.data() + 64 * i); faces[i].handle = 90 + i; }
-    texture = faces[0];
-    texture.handle = 70 + kind;
-    if (kind == 2) texture.faces = faces;
-    Gpu::State state;
-    state.viewport_width = state.viewport_height = 64;
-    state.render[22] = 1;
-    const float ends[] = {1.0f, 3.0f, .5f};
-    state.render[28] = 1;   // fog by the vertices
-    state.render[34] = 0xff204060u;
-    memcpy(&state.render[36], ends, 12);
-    const float bumps[] = {.3f, .1f, -.2f, .4f}, luminance[] = {.8f, .1f};
-    for (auto &stage : state.stage)
-    {
-        stage[11] = unsigned(&stage - state.stage) & 3;
-        stage[16] = stage[17] = 2;
-        stage[13] = stage[14] = 3;
-        memcpy(&stage[7], bumps, 16);
-        memcpy(&stage[22], luminance, 8);
-        stage[24] = 256 | 4;
-    }
-    for (unsigned i = 0; i < 32; ++i) for (unsigned j = 0; j < 4; ++j) state.ps_constants[i][j] = float((i * 7 + j * 3) % 11) / 11;
-    for (unsigned i = 0; i < 256; ++i) for (unsigned j = 0; j < 4; ++j) state.vs_constants[i][j] = float((i * 5 + j * 3) % 13) / 13;
-    for (unsigned i = 0; i < 4; ++i) for (unsigned j = 0; j < 4; ++j) state.vs_constants[i][j] = i == j;
-    for (unsigned i = 0; i < 16; ++i)
-    {
-        state.vs_integers[i][0] = state.ps_integers[i][0] = 2;
-        state.vs_integers[i][2] = state.ps_integers[i][2] = 1;
-        state.vs_booleans[i] = state.ps_booleans[i] = i & 1;
-    }
-    float vertices[3][64] = {};
-    unsigned packed[3][22];
-    static const float at[3][2] = {{2, 3}, {61, 5}, {6, 60}};
-    for (unsigned v = 0; v < 3; ++v)
-    {
-        for (unsigned r = 0; r < 16; ++r) for (unsigned j = 0; j < 4; ++j) vertices[v][r * 4 + j] = float((v * 3 + r * 5 + j * 7) % 9 + 1) / 10 + float(r * 13 + j * 7) / 1000;   // no ties: a cube has two answers
-        vertices[v][0] = at[v][0] / 32 - 1; vertices[v][1] = 1 - at[v][1] / 32; vertices[v][2] = .5f; vertices[v][3] = 1;
-        const float head[] = {at[v][0], at[v][1], .5f, 1};
-        memcpy(packed[v], head, 16);
-        packed[v][4] = 0x80c04020u + v * 0x10102030u;
-        packed[v][5] = 0xa0305070u + v * 0x18201008u;
-        memcpy(packed[v] + 6, vertices[v] + 8, 64);
-    }
-    Gpu::Draw draw;
-    draw.primitive = Gpu::TriangleList;
-    draw.vertex_count = 3;
-    draw.primitive_count = 1;
-    draw.shader_inputs = !pixel;
-    draw.fvf = 0x4c4 | 2u << 16 | 2u << 18 | 2u << 20 | 2u << 22;
-    draw.stride = pixel ? sizeof packed[0] : sizeof vertices[0];
-    draw.vertices = pixel ? reinterpret_cast<unsigned char *>(packed) : reinterpret_cast<unsigned char *>(vertices);
-    (pixel ? state.pixel_shader : state.vertex_shader) = {tokens, count, ++key};
-    if (!pixel) { state.stage[0][1] = 4; state.stage[0][2] = 2; state.stage[0][3] = 0; state.stage[0][24] = 0; }
-    if (gpu.Begin(target, nullptr))
-    {
-        gpu.Clear(1, 0xffff00ff, 1, 0, nullptr, 0, state);
-        for (unsigned i = 0; i < 8 && kind; ++i) gpu.SetTexture(i, &texture);
-        gpu.Draw(draw, state);
-        gpu.End();
-        gpu.Sync(target, false);
-    }
-    gpu.Release(target.bits, pixels.size() * 4);
-    return pixels;
-}
-// The same picture from Vulkan, where there is one.
-static bool Same(const unsigned *tokens, unsigned count, bool pixel, unsigned kind, char *error, unsigned capacity)
-{
-    static Gpu::Backend *const vulkan = getenv("NEO98_SHADERS_ALONE") ? nullptr : HostVulkan::Install();
-    if (!vulkan || !vulkan->PixelShaders()) return true;
-    // Lavapipe loses the texture coordinates of a vertex shader.
-    if (!pixel && kind && strstr(vulkan->Name(), "llvmpipe")) return true;
-    const auto ours = Picture(*HostOpenGL::Install(), tokens, count, pixel, kind), theirs = Picture(*vulkan, tokens, count, pixel, kind);
-    unsigned different = 0, drawn = 0, most = 0, where = 0;
-    for (unsigned i = 0; i < ours.size(); ++i)
-    {
-        unsigned far = 0;
-        for (unsigned shift = 0; shift < 24; shift += 8)
-            far = std::max(far, unsigned(std::abs(int(ours[i] >> shift & 255) - int(theirs[i] >> shift & 255))));
-        drawn += (theirs[i] & 0xffffff) != 0xff00ff;
-        different += far > 3;
-        if (far > most) { most = far; where = i; }
-    }
-    if (getenv("NEO98_SHADERS_SHOW")) printf("     kind %u: %u drawn, %u different, at most %u\n", kind, drawn, different, most);
-    if (different <= 8) return true;   // a pixel on an edge
-    snprintf(error, capacity, "%u pixels of textures of kind %u differ from Vulkan's, by %u at %u,%u: %06x, not %06x", different, kind, most,
-             where % 64, where / 64, ours[where] & 0xffffff, theirs[where] & 0xffffff);
-    return false;
-}
 // Under every kind of texture; the driver's complaint goes to stderr.
-static bool Compile(const unsigned *tokens, unsigned count, bool pixel, char *error, unsigned capacity)
+static bool Compile(const std::vector<unsigned> &tokens, bool pixel, char *error, unsigned capacity)
 {
     for (unsigned kind = 0; kind < 4; ++kind)
-        if (!HostOpenGL::Compiles(tokens, count, pixel, kind))
+        if (!HostOpenGL::Compiles(tokens.data(), unsigned(tokens.size()), pixel, kind))
         { snprintf(error, capacity, "refused with textures of kind %u", kind); return false; }
-    for (unsigned kind : {0u, 1u, 2u, 4u}) if (!Same(tokens, count, pixel, kind, error, capacity)) return false;
     return true;
 }
-static bool CompilePixelShader(const unsigned *tokens, unsigned count, char *error, unsigned capacity)
-{ return Compile(tokens, count, true, error, capacity); }
-static bool CompileVertexShader(const unsigned *tokens, unsigned count, char *error, unsigned capacity)
-{ return Compile(tokens, count, false, error, capacity); }
-}
-#endif
 
 namespace {
 
@@ -226,11 +78,7 @@ using P = Program;
 
 int main()
 {
-#ifdef NEO98_SHADER_VULKAN
-    if (!HostVulkan::Program::Available()) { puts("SKIP: libshaderc.so.1 unavailable"); return 77; }
-#elif defined NEO98_SHADER_OPENGL
     if (!HostOpenGL::Install()) { puts("SKIP: no OpenGL 2.1"); return 77; }
-#endif
     struct Case
     {
         const char *name;
@@ -340,7 +188,7 @@ int main()
     for (const auto &c : cases)
     {
         char error[8192] = {};
-        if (!HostMetal::CompilePixelShader(c.tokens.data(), unsigned(c.tokens.size()), error, sizeof error))
+        if (!Compile(c.tokens, true, error, sizeof error))
         {
             printf("FAIL %s: %s\n", c.name, error);
             ++failed;
@@ -395,7 +243,7 @@ int main()
         op(0, {});
         t.push_back(0xffff);
         char error[8192] = {};
-        if (!HostMetal::CompileVertexShader(t.data(), unsigned(t.size()), error, sizeof error))
+        if (!Compile(t, false, error, sizeof error))
         {
             printf("FAIL vs 1.1 every instruction: %s\n", error);
             ++failed;
@@ -475,23 +323,23 @@ int main()
         std::string text, message;
         if (!Direct3D::VertexShaderToMsl(vs.data(), unsigned(vs.size()), "f", text, message) || text.find("k[clamp(int(13) + a0.x") == std::string::npos)
         { printf("FAIL vs_2_0: the rows of a matrix do not follow a0\n"); ++failed; }
-        if (!HostMetal::CompileVertexShader(vs.data(), unsigned(vs.size()), error, sizeof error)) { printf("FAIL vs_2_0: %s\n", error); ++failed; }
+        if (!Compile(vs, false, error, sizeof error)) { printf("FAIL vs_2_0: %s\n", error); ++failed; }
         else printf("ok   vs_2_0 every instruction and flow control\n");
-        if (!HostMetal::CompilePixelShader(ps.data(), unsigned(ps.size()), error, sizeof error)) { printf("FAIL ps_2_0: %s\n", error); ++failed; }
+        if (!Compile(ps, true, error, sizeof error)) { printf("FAIL ps_2_0: %s\n", error); ++failed; }
         else printf("ok   ps_2_0 texld forms, dp2add, cmp, texkill\n");
     }
     // Pixel shader 1.0 translates like 1.1: mov r0, v0.
     {
-        const unsigned tokens[] = {0xffff0100u, 0x00000001u, 0x800f0000u, 0x90e40000u, 0x0000ffffu};
+        const std::vector<unsigned> tokens = {0xffff0100u, 0x00000001u, 0x800f0000u, 0x90e40000u, 0x0000ffffu};
         char error[256] = {};
-        if (!HostMetal::CompilePixelShader(tokens, 5, error, sizeof error)) { printf("FAIL ps_1_0: %s\n", error); ++failed; }
+        if (!Compile(tokens, true, error, sizeof error)) { printf("FAIL ps_1_0: %s\n", error); ++failed; }
         else printf("ok   ps_1_0 mov\n");
     }
     // A version the translation does not take is refused, not guessed at.
     {
-        const unsigned tokens[] = {0xffff0300u, 0x0000ffffu};
+        const std::vector<unsigned> tokens = {0xffff0300u, 0x0000ffffu};
         char error[256] = {};
-        if (HostMetal::CompilePixelShader(tokens, 2, error, sizeof error)) { printf("FAIL ps_3_0 was taken\n"); ++failed; }
+        if (Compile(tokens, true, error, sizeof error)) { printf("FAIL ps_3_0 was taken\n"); ++failed; }
         else printf("ok   ps_3_0 refused: %s\n", error);
     }
     if (failed) { printf("D3DSHADER FAIL %u of %zu\n", failed, cases.size()); return 1; }

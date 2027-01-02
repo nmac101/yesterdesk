@@ -47,7 +47,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     binary = args.binary or (ROOT / 'build/native-app/neo98-host' if args.no_build
-                             else build_host(name='neo98-host-vulkan', vulkan=True))
+                             else build_host(name='neo98-host-opengl', opengl=True))
     drive = plain_fixture.drive_for(out)
     plain_fixture.build('d3d_no_texture_fixture.c', drive / 'NOTEX.EXE', ('kernel32', 'user32', 'ddraw', 'dxguid'))
     lines, log = plain_fixture.run(out, binary, drive, r'C:\NOTEX.EXE', r'C:\NOTEX.TXT', seconds=60)

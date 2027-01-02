@@ -13,28 +13,24 @@ import linux_app
 class PackageTest(unittest.TestCase):
     def test_app_folder(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary) / 'yesterdesk-9x'
             for name in linux_app.SETUP_FILES:
                 path = root / 'tools' / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('')
-            for name in ('tools/direct_setup', 'tools/yesterdesk', 'LICENSES'):
-                (root / name).mkdir()
-            for name in ('COPYING', 'THIRD_PARTY.md',
+            for name in ('tools/direct_setup', 'tools/yesterdesk', '../LICENSES', '../yesterdesk-shared/windows-update', '../yesterdesk-shared/portal'):
+                (root / name).mkdir(parents=True)
+            for name in ('../COPYING', '../THIRD_PARTY.md', '../yesterdesk-shared/automation/yesterdesk-mcp', '../yesterdesk-shared/look/gtk.css',
                          'third_party/dosbox-pure/LICENSE', 'core.so'):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('')
-            for name in ('NEO98HW.EXE', 'NEO98CAP.DRV', 'NEO98FF.DLL', 'CAMERA.EXE', 'CAMERA.LNK', 'LINUX.EXE', 'YDESKU.DLL'):
+            for name in ('NEO98HW.EXE', 'NEO98CAP.DRV', 'NEO98FF.DLL', 'CAMERA.EXE', 'CAMERA.LNK', 'LINUX.EXE', 'YDESKU.DLL', 'YDESKL.DLL'):
                 path = root / 'build/host-devices' / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'device')
-            # The package looks for shaderc here first.
-            shaderc = root / 'build/toolchain/usr/lib/x86_64-linux-gnu/libshaderc.so.1'
-            shaderc.parent.mkdir(parents=True)
-            shaderc.write_bytes(b'shaderc')
             binaries = root / 'build/native-app'
-            binaries.mkdir()
+            binaries.mkdir(parents=True)
             for name in ('neo98-host', 'neo98-cli'):
                 (binaries / name).write_bytes(b'host')
                 (binaries / (name + '.dependencies.json')).write_text('{}')
@@ -49,7 +45,7 @@ class PackageTest(unittest.TestCase):
                 out = linux_app.package()
                 host_build.assert_called_once()
                 soundfont.assert_called_once()
-                self.assertTrue((out / 'usr/bin/neo98-host').is_file() and (out / 'usr/lib/neo98/libshaderc.so.1').is_file())
+                self.assertTrue((out / 'usr/bin/neo98-host').is_file())
 
 
 if __name__ == '__main__':

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Direct3D and Glide on OpenGL 2.1, for cards that have no
-// Vulkan. A card of 2005 runs neither the branches nor the size of the Vulkan
-// shaders, so every combination of states a program uses gets a short shader of
-// its own (FixedFragment, GlideFragment). Vertices, texels and dithering are
-// the Vulkan renderer's (vulkan_fixed.h, vulkan_texture.h).
+// Direct3D and Glide on OpenGL 2.1. A card of 2005 runs neither the branches nor
+// the size of one shader for every state, so every combination of states a
+// program uses gets a short shader of its own (FixedFragment, GlideFragment).
+// Vertices are prepared in host_opengl_fixed.h, texels in host_opengl_texture.h.
 //
 // Pictures are kept with their first row at the bottom, where OpenGL starts, so
 // rows, viewports and the winding keep the numbers of Direct3D.
@@ -11,9 +10,9 @@
 #include "host_opengl.h"
 #include "../src/render_profile.h"
 #include "host_surface_pixels.h"
-#include "vulkan_fixed.h"
-#include "vulkan_program.h"
-#include "vulkan_texture.h"
+#include "host_opengl_fixed.h"
+#include "host_opengl_program.h"
+#include "host_opengl_texture.h"
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <GL/glx.h>
@@ -34,8 +33,6 @@ namespace HostOpenGL
 {
 namespace
 {
-namespace Fixed = HostVulkan::Fixed;
-namespace Texture = HostVulkan::Texture;
 // OpenGL itself; the names after the bar carry EXT on a driver without
 // GL_ARB_framebuffer_object.
 #define GL_CALLS(X) \
@@ -123,7 +120,7 @@ std::string Coordinates(const Key &k, unsigned i)
 
 const std::string Header = "#version 120\nvarying vec4 v_diffuse,v_specular;varying vec2 v_extra;\n";
 // A shader of Direct3D 8 or 9 with its loops and branches settled.
-struct Shader { HostVulkan::Program::Glsl120 text; std::string body; };
+struct Shader { HostOpenGL::Program::Glsl120 text; std::string body; };
 std::vector<std::unique_ptr<Shader>> shaders;   // a Key names them by position, from one on
 std::string ProgramVertex(const Key &k, unsigned constants)
 {
@@ -131,10 +128,9 @@ std::string ProgramVertex(const Key &k, unsigned constants)
     const auto &text = shader.text;
     std::string s = Header + "uniform vec4 viewport,points;\n";
     if (constants) s += "uniform vec4 vk[" + Text(constants) + "];\n#define K_LAST " + Text(constants - 1) + "\n";
-    s += HostVulkan::Program::Helpers120();
+    s += HostOpenGL::Program::Helpers120;
     for (unsigned i = 0; i < 16; ++i) if (text.inputs & (1u << i)) s += "attribute vec4 v_" + Text(i) + ";\n";
     for (unsigned i = 0; i < k.v[Stages]; ++i) s += "varying vec4 texcoord" + Text(i) + ";\n";
-    // As linux_program_vert_main.glsl.
     s += "void main(){\nvec4 oPos=vec4(0.0,0.0,0.0,1.0),oFog=vec4(1.0),oPts=vec4(points.x),oD_0=vec4(1.0),oD_1=vec4(0.0);\n" + shader.body +
          "vec4 p=oPos;v_extra=vec2(p.w!=0.0?p.z/p.w:0.0,p.w);p.x+=p.w*viewport.x;p.y=p.w*viewport.y-p.y;\n"
          "v_diffuse=clamp(oD_0,0.0,1.0);v_specular=clamp(oD_1,0.0,1.0);gl_PointSize=clamp(oPts.x,points.y,points.z);\n";
@@ -222,7 +218,7 @@ std::string Finish(const Key &k)
     if (k.v[WBuffer]) s += "gl_FragDepth=clamp((v_extra.y-c[3].x)/max(c[3].y-c[3].x,0.000001),0.0,1.0);\n";
     return s + "}\n";
 }
-// Reading the texture of a stage as shader_sample of linux_program_helpers.glsl.
+// Reading the texture of a stage.
 std::string Sampling(const Key &k, unsigned stage)
 {
     const unsigned *t = k.v + First + stage * PerStage;
@@ -250,7 +246,7 @@ std::string ProgramFragment(const Key &k)
     const auto &text = shader.text;
     std::string s = Header + "uniform vec4 c[" + Text(text.bump ? 20 : 4) + "];\n";
     if (text.constants) s += "uniform vec4 pk[" + Text(text.constants) + "];\n#define K_LAST " + Text(text.constants - 1) + "\n";
-    s += HostVulkan::Program::Helpers120();
+    s += HostOpenGL::Program::Helpers120;
     for (unsigned i = 0; i < k.v[Stages]; ++i) s += Coordinates(k, i);
     for (unsigned i = 0; i < 8; ++i)
         if (text.samplers & (1u << i))
@@ -487,7 +483,7 @@ class OpenGL final : public Gpu::Backend, Fixed::Assembler, Texture::FullPicture
     struct Program { GLuint id = 0; Uniform fixed, vertex, pixel, viewport, points, sprite; };
     // What the driver was given (Shader::key), and its variants by the
     // integer and boolean constants it branches on.
-    struct Given { HostVulkan::Program::Glsl120 text; bool taken = false; std::map<std::vector<int>, unsigned> variants; };
+    struct Given { HostOpenGL::Program::Glsl120 text; bool taken = false; std::map<std::vector<int>, unsigned> variants; };
     std::map<unsigned long long, std::shared_ptr<Given>> given[2];
     std::map<std::vector<unsigned>, std::shared_ptr<Given>> translated;   // by their tokens: games make the same one again
     unsigned vertex_constants = 0;   // the card's room for them
@@ -970,7 +966,7 @@ class OpenGL final : public Gpu::Backend, Fixed::Assembler, Texture::FullPicture
         gl.UseProgram(last_program->id);
         return last_program;
     }
-    unsigned VertexConstants(const HostVulkan::Program::Glsl120 &t) const { return t.relative ? std::min(t.constants, vertex_constants) : t.constants; }
+    unsigned VertexConstants(const HostOpenGL::Program::Glsl120 &t) const { return t.relative ? std::min(t.constants, vertex_constants) : t.constants; }
     // The Key's number of a shader, none when it cannot be drawn with.
     unsigned Find(const Gpu::Shader &shader, bool pixel, const int (*integers)[4], const unsigned *booleans)
     {
@@ -983,7 +979,7 @@ class OpenGL final : public Gpu::Backend, Fixed::Assembler, Texture::FullPicture
             {
                 same = std::make_shared<Given>();
                 std::string error;
-                same->taken = HostVulkan::Program::Translate120(shader.tokens, shader.count, pixel, same->text, error);
+                same->taken = HostOpenGL::Program::Translate120(shader.tokens, shader.count, pixel, same->text, error);
                 if (!same->taken) fprintf(stderr, "NEO98 OPENGL D3D shader: %s\n", error.c_str());
             }
             entry = same;
@@ -998,7 +994,7 @@ class OpenGL final : public Gpu::Backend, Fixed::Assembler, Texture::FullPicture
         unsigned &id = entry->variants[settled];
         if (!id)
         {
-            shaders.push_back(std::make_unique<Shader>(Shader{entry->text, HostVulkan::Program::Flow120(entry->text.body, integers, booleans)}));
+            shaders.push_back(std::make_unique<Shader>(Shader{entry->text, HostOpenGL::Program::Flow120(entry->text.body, integers, booleans)}));
             id = unsigned(shaders.size());
         }
         return id;

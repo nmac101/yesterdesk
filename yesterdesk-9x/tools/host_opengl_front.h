@@ -6,8 +6,8 @@
 #pragma once
 #include "host_block_sum.h"
 #include "host_work_queue.h"
-#include "vulkan_fixed.h"
-#include "vulkan_texture.h"
+#include "host_opengl_fixed.h"
+#include "host_opengl_texture.h"
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -285,7 +285,7 @@ template <class Renderer> class Front final : public Gpu::Backend
 
     bool Begin(const Gpu::Surface &surface, const Gpu::Surface *z) override
     {
-        if (active || !HostVulkan::Texture::Drawable(surface, z)) return false;
+        if (active || !Texture::Drawable(surface, z)) return false;
         if (!queue && !inner.Begin(surface, z)) return false;
         Select(surface);
         if (z) *(depth_newer = &drawn[z->bits]) = true;
@@ -380,7 +380,7 @@ template <class Renderer> class Front final : public Gpu::Backend
         if (!active || !given.vertices ||
             (programmed ? !given.shader_inputs || given.stride < 16 || given.stride > 256 || given.stride % 16
                         : given.stride < layout.stride)) return;
-        const unsigned count = HostVulkan::Fixed::VertexCount(given);
+        const unsigned count = Fixed::VertexCount(given);
         if (!count || count > 1000000 || given.primitive < Gpu::PointList || given.primitive > Gpu::TriangleFan) return;
         Touch();
         Gpu::Draw draw = given;
@@ -657,7 +657,7 @@ template <class Renderer> class Front final : public Gpu::Backend
     void FillDepth(const Gpu::Surface &s, const int *rect, float value) override
     {
         SyncDepth(s);
-        HostVulkan::Texture::FillDepth(s, rect, value);
+        Texture::FillDepth(s, rect, value);
     }
     template <class Gone> void Lose(Gone &&gone)
     {

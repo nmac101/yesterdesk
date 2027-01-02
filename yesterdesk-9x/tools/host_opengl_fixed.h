@@ -7,7 +7,7 @@
 #include <cstring>
 #include <memory>
 #include <vector>
-namespace HostVulkan::Fixed
+namespace HostOpenGL::Fixed
 {
 struct Vec
 {
@@ -589,4 +589,4 @@ struct Assembler
         }
     }
 };
-} // namespace HostVulkan::Fixed
+} // namespace HostOpenGL::Fixed
