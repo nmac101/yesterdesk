@@ -393,6 +393,7 @@ func stage(dest, wine string) {
 		}
 	}
 	accounts(p)
+	sharing(p, assets)
 	shellprefix.MarkFolders(dest)
 	versionString := strconv.Itoa(VERSION)
 	if wineCurrent && len(applied) == 2 && applied[0] == versionString && applied[1] == current && fontsSettled(dest, p.Lang) {

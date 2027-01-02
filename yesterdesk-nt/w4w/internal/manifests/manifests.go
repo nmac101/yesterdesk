@@ -51,6 +51,7 @@ const (
 var Runtime = map[string]string{
 	"runtime.windows":           `C:\windows`,
 	"runtime.system32":          `C:\windows\system32`,
+	"runtime.sysWow64":          `C:\windows\syswow64`,
 	"runtime.system":            `C:\windows\system`,
 	"runtime.inf":               `C:\windows\inf`,
 	"runtime.fonts":             `C:\windows\Fonts`,

@@ -18,14 +18,14 @@ func TestFreshSeedKeepsExistingPreference(t *testing.T) {
 		assets, dest := filepath.Join(base, "assets"), filepath.Join(base, "prefix")
 		wine := testkit.Install(t, filepath.Join(base, "runtime"))
 		files := map[string][]byte{
-			"assets/windows/explorer.exe":                           nil,
-			"assets/fonts/msgothic.ttc":                             nil,
-			"assets/themes/Luna/luna.msstyles":                      nil,
-			"assets/manifest.json":                                  []byte(`[{"fixture": true}]`),
-			"assets/system32/shell32.dll":                           testkit.VersionPE(0x411),
+			"assets/windows/explorer.exe":                                nil,
+			"assets/fonts/msgothic.ttc":                                  nil,
+			"assets/themes/Luna/luna.msstyles":                           nil,
+			"assets/manifest.json":                                       []byte(`[{"fixture": true}]`),
+			"assets/system32/shell32.dll":                                testkit.VersionPE(0x411),
 			"runtime/lib/wine/i386-windows/yesterdesk-nt-controls.dll":   nil,
 			"runtime/lib/wine/x86_64-windows/yesterdesk-nt-controls.dll": nil,
-			"checkout/.local/bridge/theme-settings.exe":             nil,
+			"checkout/.local/bridge/theme-settings.exe":                  nil,
 		}
 		for _, name := range []string{"shdocvw", "browseui", "shlwapi", "comctl32", "linkinfo", "browselc", "shdoclc"} {
 			files["assets/system32/"+name+".dll"] = nil

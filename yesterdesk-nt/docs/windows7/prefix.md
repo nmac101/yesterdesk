@@ -188,10 +188,24 @@
 
 ### "Internet Options" under "Network and Internet"
 
-- Wine's inetcpl.cpl opens.
-- The name, description and icon in Control Panel come from the Windows 7 inetcpl.cpl (`C:\w7\res`). `w4w win7 stage` registers them once.
-- The Windows 7 task links do not appear, because they require Internet Explorer to be registered.
+- Windows 7's `inetcpl.cpl` opens, with all seven tabs.
+- The security zones have the levels of the disc's registry (`zonesRegistry` in `w4w/internal/extractwin7`).
+- The Privacy tab shows "Custom" until the user presses "Default". Windows writes that value of each user at the first start of Internet Explorer, and here nothing does.
 - Extraction reads the names and descriptions of the zones on the "Security" tab from urlmon.dll.mui on the installation media (`media.json`), and `w4w win7 stage` puts them in the registry (the same "Restricted sites" and so on as in Windows 7; Wine `urlmon-shell-zone-names`).
+
+### Internet Explorer 8 and HTML Help
+
+- `iexplore.exe`, `hh.exe`, `mshta.exe` and Internet Options use Windows 7's own HTML engine (`mshtml.dll`, `ieframe.dll`, `urlmon.dll`, `wininet.dll` and the rest), in 64-bit and in 32-bit.
+- Only the programs in `appDefaults` of `w4w/internal/win7/parts.go` use these DLLs: the three above, the hosts of Internet Options (`rundll32.exe`, `control.exe`) and the programs that show help in their own window (`mmc.exe`, `regedit.exe`).
+- Every other program keeps Wine's `urlmon.dll` and `wininet.dll`, and has no HTML engine.
+- `ieproxy.dll` is Windows 7's in every program, because the registry of Internet Explorer makes it the proxy of common COM interfaces.
+- Internet Explorer starts with a blank page and without the welcome pages, which need Microsoft's old servers.
+- All tabs run in the process of the window (`TabProcGrowth` 0, a setting of Microsoft). The second process needs `CoImpersonateClient`, which Wine lacks.
+- The branding step that Windows runs at the first logon (`BrandIEActiveSetup`) is left out. It slowed the logon and has nothing to apply.
+- Web links, Internet shortcuts and `.html` files still open in the Linux browser.
+- HTML Help shows the `.chm` files of Windows 7's tools, which are in `C:\windows\help\mui`.
+- `winhlp32.exe` stays Wine's. Windows 7's own file only opens an article of Help and Support, which says that the old help format is not supported.
+- Help and Support (`HelpPane.exe`) is not installed. Its window and catalog open here, but the text of the articles stays empty.
 
 ### "Programs and Features"
 
@@ -266,6 +280,28 @@
 
 `w4w win7 stage` runs before every session. It reinstalls the DLLs and registrations that a Wine update overwrote (such as the names of "Computer", "Control Panel" and "Network").
 
+`stage` does not know every value. A Wine update (`wineboot -u`) writes about 340 values of Windows 7's components again, and about 500 of XP's. For example, "New folder" then made a folder called "New". These values come back at the next login:
+
+- `UpdateWine` (`w4w/internal/shellprefix/update.go`) notes each value that the update wrote, in `.yesterdesk-nt/wine-wrote.reg` of the template.
+- `restore` (`w4w/internal/shared/switch.go`) gives such a value the data that the template had when it was last applied, and deletes the note.
+- A value that `stage` wrote after the update stays as it is.
+- Values outside `HKLM\Software` and values under `Software\Wine` stay as Wine wrote them.
+- `restore` cannot repair an installation that an earlier version already changed. Running Setup again with the disc repairs it.
+
+### Sharing folders
+
+"Share with" and the Sharing tab share folders with Samba's usershares. Network drives are mounted with gvfs.
+
+| File in `C:\w7\bin` | What it does |
+|---|---|
+| `linuxshare.dll`, `smb-share` | The share provider of Wine's netapi32 (`netapi32-local-shares`). It makes, changes and removes the shares. |
+| `linuxnp.dll`, `smb-connect` | The network provider of Wine's mpr. File Sharing opens `\\COMPUTER\SHARE` at its end, and says "Your folder can't be shared." without it. |
+
+- Windows 7's `ntshrui.dll` is the window, and `networkexplorer.dll` is the Network folder.
+- As in Windows 7, the share itself gives Everyone full access. The rights of the folder limit it.
+- Samba starts at the logon when there are shares, and the network drives are connected again (`session/supervisor.c`).
+- Limit: 32-bit programs have no network provider.
+
 ### Which programs use the Windows 7 DLLs
 
 To give the file open and save dialogs of Windows applications the Windows 7 form, the project also makes the applications use the DLLs that the dialog loads. Only the shell uses the other DLLs.
@@ -274,7 +310,7 @@ To give the file open and save dialogs of Windows applications the Windows 7 for
 |---|---|---|
 | Shell (`w7-explorer.exe`) | All the shell DLLs in the file table (14), and the Windows 7 Common Controls 6 | `native` in AppDefaults |
 | Windows applications (64-bit and 32-bit) | The 10 file dialog DLLs (`explorerframe`, `shell32`, `shlwapi`, `propsys`, `shdocvw`, `dui70`, `duser`, `profapi`, `thumbcache`, `linkinfo`) | `native,builtin` in DllOverrides |
-| Wine's own programs (the desktop `explorer.exe`, services, `start`, `winemenubuilder`, `winebrowser`, `control`, `rundll32`, `winecfg` and so on) | None | `builtin` in AppDefaults |
+| Wine's own programs (the desktop `explorer.exe`, services, `start`, `winemenubuilder`, `winebrowser`, `control`, `rundll32` and so on) | None | `builtin` in AppDefaults |
 | `dllhost.exe`, which makes thumbnails | The 10 file dialog DLLs (Common Controls 6 is Wine's) | `builtin` for comctl32 only, in AppDefaults |
 
 Inside an application, the Windows 7 DLLs use the Windows 7 Common Controls 6, and the application itself uses Wine's Common Controls 6 (Wine patch `ntdll-external-win7-comctl32`).

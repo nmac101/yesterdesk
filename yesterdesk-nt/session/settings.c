@@ -74,7 +74,8 @@
  * the first is the profile's gateway, the others default routes), dns (IP,
  * repeated), dns-auto (1: the DHCP server's too, 0: these only), search (DNS
  * suffix, repeated) and metric (the interface metric, -1 automatic); ipv4-get
- * also device and active. With method auto the addresses and the gateways are
+ * also device, active and the DHCP lease in use (dhcp-server, -dns, -domain,
+ * -lease in seconds, -expiry since 1970). With method auto the addresses and the gateways are
  * dropped, as XP drops them for DHCP. An active connection's device takes the
  * new settings (nmcli device reapply), or the connection is activated again,
  * without waiting for it. NetworkManager asks polkit for an administrator's
@@ -1618,7 +1619,7 @@ static bool set_description(const char *text)
 
 static const char *IPV4_FIELDS[] = { "ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns",
                                      "ipv4.ignore-auto-dns", "ipv4.dns-search", "ipv4.route-metric", "ipv4.routes",
-                                     "connection.interface-name", "GENERAL.STATE" };
+                                     "connection.interface-name", "GENERAL.STATE", "DHCP4.OPTION" };
 #define FIELD_COUNT G_N_ELEMENTS(IPV4_FIELDS)
 
 static bool uuid_word(const char *text)
@@ -1736,6 +1737,21 @@ static GPtrArray *ipv4_answer(char **parts, guint have)
     char *state = g_strstrip(g_strdup(VALUE(9, "")));
     g_ptr_array_add(lines, g_strdup_printf("active=%d", !strcmp(state, "activated")));
     g_free(state);
+    /* "name = value | name = value" of the lease in use */
+    static const struct { const char *option, *line; } lease[] = {
+        { "dhcp_server_identifier", "dhcp-server" }, { "domain_name_servers", "dhcp-dns" },
+        { "domain_name", "dhcp-domain" }, { "dhcp_lease_time", "dhcp-lease" }, { "expiry", "dhcp-expiry" } };
+    char **options = g_strsplit(VALUE(10, ""), " | ", -1);
+    for (char **option = options; *option; option++) {
+        char *value = strstr(*option, " = ");
+        if (!value)
+            continue;
+        *value = 0;
+        for (size_t i = 0; i < G_N_ELEMENTS(lease); i++)
+            if (!strcmp(*option, lease[i].option))
+                g_ptr_array_add(lines, g_strdup_printf("%s=%s", lease[i].line, value + 3));
+    }
+    g_strfreev(options);
 #undef VALUE
     return lines;
 }

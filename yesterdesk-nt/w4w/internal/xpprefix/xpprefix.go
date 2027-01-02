@@ -175,11 +175,41 @@ func SaveShortcut(wine, prefix string, env []string, link, target, arguments, di
 	}
 }
 
+// ieShared are the DLLs of IE6's engine that Wine's programs and libraries load by their names: with XP's
+// files in the system directory they keep Wine's.
+var ieShared = []string{"urlmon", "wininet", "mlang"}
+
+// IEHosts are the programs beside iexplore.exe that have all of IE6's engine: HTML Help, HTML applications,
+// rundll32 (Internet Options and the wizards), and XP's programs that open HTML Help in their own process.
+var IEHosts = []string{"hh.exe", "mshta.exe", "rundll32.exe", "control.exe",
+	"calc.exe", "charmap.exe", "dxdiag.exe", "eudcedit.exe", "freecell.exe", "hypertrm.exe", "magnify.exe",
+	"msinfo32.exe", "mshearts.exe", "mspaint.exe", "notepad.exe", "osk.exe", "pinball.exe", "regedit.exe", "sndrec32.exe",
+	"sndvol32.exe", "sol.exe", "spider.exe", "taskmgr.exe", "winmine.exe", "wordpad.exe"}
+
 // IERegistry is ie_registry(r).
 func IERegistry(r *Reg) *Reg {
+	for _, dll := range append([]string{"itss"}, ieShared...) {
+		r.Add(`HKCU\Software\Wine\DllOverrides`, dll, "builtin")
+	}
+	for _, program := range IEHosts {
+		for _, dll := range append([]string{"itss", "shdocvw", "shdoclc", "shlwapi"}, IENative...) {
+			r.Add(`HKCU\Software\Wine\AppDefaults\`+program+`\DllOverrides`, dll, "native,builtin")
+		}
+	}
+	// HTML Help creates this class, the web browser control: XP's own where shdocvw is native;
+	// Wine's shdocvw hands it to ieframe, which Wine registers.
+	r.Add(`HKCR\CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2}\InprocServer32`, Default, `C:\windows\system32\shdocvw.dll`)
+	// Internet shortcuts: XP's command. Wine's calls ieframe.dll, which needs Wine's urlmon.
+	r.Add(`HKCR\InternetShortcut\shell\open\command`, Default, `rundll32.exe shdocvw.dll,OpenURL %l`)
 	r.Add(`HKCU\Software\Wine\DllOverrides`, "iexplore.exe", "native")
 	for _, dll := range append(append([]string(nil), Native...), IENative...) {
 		r.Add(`HKCU\Software\Wine\AppDefaults\iexplore.exe\DllOverrides`, dll, "native")
+	}
+	// Wine's msxml3 calls functions of a later urlmon; the scripts of XP's help pages use it.
+	for _, program := range append([]string{"iexplore.exe"}, IEHosts...) {
+		for _, dll := range []string{"msxml3", "msxml3r"} {
+			r.Add(`HKCU\Software\Wine\AppDefaults\`+program+`\DllOverrides`, dll, "native,builtin")
+		}
 	}
 	// IE6's engine registers itself with regsvr32 (install_ie); an environment
 	// override would also reach Wine's 64-bit helpers, which have no native DLLs.
@@ -320,6 +350,14 @@ func Stage(prefix string) {
 	system := filepath.Join(prefix, "drive_c/windows/syswow64")
 	for _, name := range Native {
 		source := filepath.Join(prefix, "drive_c/xp/native", name+".dll")
+		target := filepath.Join(system, name+".dll")
+		if pyshutil.IsFile(source) && !same(source, target) {
+			replaceVia(source, filepath.Join(system, "."+name+".xp"), target)
+		}
+	}
+	// IE6's engine for the other programs that show HTML (IEHosts), found by name.
+	for _, name := range IENative {
+		source := filepath.Join(prefix, "drive_c/xp/ie", name+".dll")
 		target := filepath.Join(system, name+".dll")
 		if pyshutil.IsFile(source) && !same(source, target) {
 			replaceVia(source, filepath.Join(system, "."+name+".xp"), target)
@@ -601,7 +639,11 @@ func InstallIE(assets, prefix, wine string) {
 	folder := `C:\Program Files\Internet Explorer`
 	xputil.Regedit(wine, env, "ie.reg", nil, IERegistry(NewReg()).Text(), XPRegistrations(assets))
 	for _, dll := range IERegister {
-		xputil.Run(env, false, 0, wine, `C:\windows\syswow64\regsvr32.exe`, "/s", folder+`\`+dll)
+		args := []string{wine, `C:\windows\syswow64\regsvr32.exe`, "/s"}
+		if dll == "urlmon.dll" {
+			args = append(args, "/i") // the security zones' names and levels, for Internet Options
+		}
+		xputil.Run(env, false, 0, append(args, folder+`\`+dll)...)
 	}
 	installWMP(assets, prefix, wine, env)
 	// Wine's updates (wineboot) register Wine's own mshtml and wmp again:

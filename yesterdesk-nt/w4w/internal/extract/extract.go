@@ -392,7 +392,7 @@ func missingGroups(output string) []string {
 		"fonts":       fonts,
 		"data":        {"data/msado15.dll", "data/msjet40.dll", "data/msjetoledb40.dll"},
 		"accessories": {"accessories/accessor.inf", "accessories/mspaint.exe", "accessories/appwiz.cpl",
-			"accessories/eudcedit.exe", "accessories/banana.ani", "accessories/cmd.exe", "accessories/taskmgr.exe"},
+			"accessories/eudcedit.exe", "accessories/banana.ani", "accessories/cmd.exe", "accessories/taskmgr.exe", "accessories/mprapi.dll", "accessories/faultrep.dll", "accessories/hhctrl.ocx"},
 		"midi": {"midi/gm.dls"}, "locale": {"locale/locale.nls", "locale/kernel32.dll", "locale/netmsg.dll"}, "search": {"search/srchui.dll", "search/agentsvr.exe", "search/msxml3.dll", "search/query.dll"},
 		HelpGroup: {"help/windows.hlp"},
 	}

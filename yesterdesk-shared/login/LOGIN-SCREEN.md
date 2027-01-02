@@ -8,7 +8,7 @@ of LightDM and others. One login screen is for every Windows that is installed, 
 | Windows 98 | Welcome to Windows, or another ([below](#which-window-of-windows-98)) | The real one: Windows 98 runs it |
 | Windows 2000, ReactOS | The logon dialog | Drawn from the `msgina.dll` of that Windows |
 | Windows XP | The Welcome screen, and Turn off computer | The real ones: its `LogonUI.exe` and `msgina.dll` run in Wine |
-| Windows 7 | The logon screen with the pictures | Drawn from its `authui.dll` |
+| Windows 7 | The logon screen with the pictures | The real one: its `LogonUI.exe` and `authui.dll` run in Wine |
 
 The logons that are drawn are programs of ours that use the pictures, texts and fonts in those files.
 
@@ -111,10 +111,37 @@ For Windows XP:
   over its standard input and output, which are the socket, with the same packets as the others.
 - "Turn off computer" is function 9 of `msgina.dll`.
 - It runs in a Wine folder of its own, `/var/lib/yesterdesk-dm/kept/xp` (about 300 MB), with the fonts of Windows XP.
-  `keep_xp` in `yesterdesk-dm` makes it at the first logon screen of XP, and again when Wine or the files are new.
+  `keep_logonui` in `yesterdesk-dm` makes it at the first logon screen of XP, and again when Wine or the files are new.
   Each login screen gets a layer over it that is thrown away, as for Windows 98.
 - A user's picture is that of AccountsService, in any format. Without one LogonUI shows its own.
 - When LogonUI ends by itself, or its `duser.dll` is not there, the drawn screen (`xp-greeter`) comes in its place.
+  LightDM shows the drawn one too.
+
+For Windows 7:
+
+- `LogonUI.exe` and its `authui.dll` draw and run the whole screen.
+- On Windows `winlogon.exe` starts LogonUI.exe and tells it what to show. Here `yesterdesk-nt/greeter/logon7.c` does.
+  `rundll32.exe` starts it, and it talks to `yesterdesk-dm` as `shgina.dll` of XP does (`logonui.h` has what both share).
+- LogonUI.exe is a server of remote procedure calls on this computer. Its interface is `24019106-a203-4642-b88d-82dae9158929`, version 1.0.
+  Which procedure does what was found by calling each and looking at the screen. `logon7.c` uses these:
+
+  | Number | What it does |
+  | --- | --- |
+  | 2 | Shows a message with OK |
+  | 5 | Shows a line with the turning ring, such as "Welcome" |
+  | 11 | Gives the text for an error, such as "The user name or password is incorrect." |
+  | 12 | Shows the users, and gives the name and password, or that the computer is to be turned off, restarted or put to sleep |
+
+- LogonUI.exe finds the users in Windows' list of accounts. Wine asks `logon7.dll` for that list (`AccountProvider` in the registry).
+- A user's picture is that of AccountsService. Windows' own `shell32.dll` stores it with the account. Without one Windows shows its own.
+- "Welcome" and "Shutting down..." are texts of Windows 7, from `winlogon.exe.mui` and `wininit.exe.mui`.
+- The Ease of Access button opens the window of Windows' own `Utilman.exe`.
+  Narrator, Magnifier and the On-Screen Keyboard are not there, so choosing those does nothing.
+- Hibernate is always in the menu. It does nothing when Linux cannot hibernate.
+- It runs in `/var/lib/yesterdesk-dm/kept/win7` (about 380 MB), which is made and used like the one of XP.
+- `LogonUI.exe` and `Utilman.exe` come from the owner's Windows 7 (`w4w extract`, in `assets-win7/logon`).
+  Who installed Windows 7 before these were extracted gets the drawn screen until the files are extracted again.
+- When LogonUI.exe ends by itself, or a file is not there, the drawn screen (`win7-greeter`) comes in its place.
   LightDM shows the drawn one too.
 
 For Windows 98:

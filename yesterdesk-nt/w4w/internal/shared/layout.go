@@ -244,6 +244,19 @@ func programVersion(user *Registry, manifest Manifest) {
 	user.set(key, `"shellpaths"`, Value{`"ShellPaths"`, `"` + strings.Join(list, ";") + `;"`}, like)
 }
 
+// productNames are what each version of Windows calls itself.
+var productNames = map[string]string{"xp": "Microsoft Windows XP", "win2k": "Microsoft Windows 2000", "win7": "Windows 7 Professional"}
+
+// productName is the name that Windows' own programs show. The version numbers beside it stay
+// Wine's, those of ProgramVersion: the user's installers compare them.
+func productName(system *Registry, shell string) {
+	if name, ok := productNames[shell]; ok {
+		path := `software\\microsoft\\windows nt\\currentversion`
+		system.set(path, `"productname"`, Value{`"ProductName"`, `"` + name + `"`},
+			&Key{Path: `Software\\Microsoft\\Windows NT\\CurrentVersion`, Stamp: "0"})
+	}
+}
+
 // own are the folders of each user of the prefix DIR that belong to the active
 // shell with all that is in them: Windows 7's taskbar keeps its pinned items in
 // the Quick Launch folder, where XP's and 2000's taskbars would show them.

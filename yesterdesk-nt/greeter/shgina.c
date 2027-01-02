@@ -1,19 +1,18 @@
 /* Our shgina.dll, for Windows XP's own LogonUI.exe on the login screen
  * (yesterdesk-shared/login/LOGIN-SCREEN.md). LogonUI draws and runs the whole
  * screen, and asks these objects who the users are and whether a password is
- * right. Here the users are those of Linux, and the answer is yesterdesk-dm's:
- * its socket is the standard input and output, with packets of fields with a
- * zero between them (greeter/ldm.c).
+ * right. Here the users are those of Linux, and the answer is yesterdesk-dm's (logonui.h).
  *
  * The interfaces are laid out as the type library of Microsoft's file
- * describes them. YESTERDESK_LOGON has a line per user, the last one first:
- * the name, a tab, the full name, a tab, the picture (or nothing). */
+ * describes them. */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <ole2.h>
 #include <gdiplus.h>
 #include <stdio.h>
+
+#include "logonui.h"
 
 #define SHELL_GUID(name, kind) static const GUID name = \
     {0x60664caf, 0xaf0d, kind, {0xa3, 0x00, 0x5c, 0x7d, 0x25, 0xff, 0x22, 0xa0}}
@@ -32,12 +31,6 @@ SHELL_GUID(interface_status, 0x1007);
 #define CALLED(...) ((void)0)
 #endif
 
-struct person
-{
-    WCHAR *name, *full, *picture;
-};
-static struct person people[256];
-static UINT person_count;
 static LONG objects;
 
 /* An object is its methods, IDispatch's first. LogonUI calls them directly. */
@@ -143,50 +136,12 @@ static HRESULT WINAPI put(struct object *self, VARIANT_BOOL value)
     return E_NOTIMPL;
 }
 
-/* ---- yesterdesk-dm ------------------------------------------------------- */
-
-static BOOL tell(const char *packet, DWORD length)
-{
-    return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), packet, length, &length, NULL);
-}
-
-static void leave(UINT code)
-{
-    tell("end", 3);   /* other processes of Wine may still have the socket */
-    ExitProcess(code);
-}
-
 static DWORD WINAPI leave_after_welcome(void *unused)
 {
     (void)unused;
     Sleep(700);   /* LogonUI slides to "welcome" */
     leave(0);
     return 0;
-}
-
-/* Asks for the session of USER. It starts when this program has ended. */
-static BOOL log_on(const WCHAR *user, const WCHAR *password)
-{
-    char packet[2048] = "login", reply[1024] = {0};
-    DWORD length = 6, size;
-    int a, b;
-    BOOL in = FALSE;
-
-    a = WideCharToMultiByte(CP_UTF8, 0, user, -1, packet + length, 512, NULL, NULL);
-    b = a ? WideCharToMultiByte(CP_UTF8, 0, password, -1, packet + length + a, 1024, NULL, NULL) : 0;
-    if (a && b && tell(packet, length + a + b - 1) &&
-        ReadFile(GetStdHandle(STD_INPUT_HANDLE), reply, sizeof(reply) - 1, &size, NULL) && size)
-    {
-        in = !strcmp(reply, "done");
-        if (!in && reply[strlen(reply) + 1])   /* more than a wrong password, which LogonUI says itself */
-        {
-            WCHAR reason[1024];
-            MultiByteToWideChar(CP_UTF8, 0, reply + strlen(reply) + 1, -1, reason, 1024);
-            MessageBoxW(GetActiveWindow(), reason, L"Windows", MB_ICONSTOP);
-        }
-    }
-    SecureZeroMemory(packet, sizeof(packet));
-    return in;
 }
 
 /* ---- a user -------------------------------------------------------------- */
@@ -239,8 +194,11 @@ static HRESULT WINAPI user_put_setting(struct object *self, BSTR name, VARIANT v
 
 static HRESULT WINAPI user_logon(struct object *self, BSTR password, VARIANT_BOOL *out)
 {
+    WCHAR reason[1024];
+
     CALLED("logon %ls", people[self->person].name);
-    *out = log_on(people[self->person].name, password ? password : L"") ? VARIANT_TRUE : VARIANT_FALSE;
+    *out = log_on(people[self->person].name, password ? password : L"", reason) ? VARIANT_TRUE : VARIANT_FALSE;
+    if (*reason) MessageBoxW(GetActiveWindow(), reason, L"Windows", MB_ICONSTOP);
     if (*out) CloseHandle(CreateThread(NULL, 0, leave_after_welcome, NULL, 0, NULL));
     return S_OK;
 }
@@ -499,36 +457,6 @@ HRESULT WINAPI DllGetClassObject(REFCLSID id, REFIID iid, void **out)
 HRESULT WINAPI DllCanUnloadNow(void)
 {
     return objects ? S_FALSE : S_OK;
-}
-
-static void read_people(void)
-{
-    static WCHAR lines[32768];
-    WCHAR *at = lines;
-
-    if (!GetEnvironmentVariableW(L"YESTERDESK_LOGON", lines, ARRAYSIZE(lines))) return;
-    while (*at && person_count < ARRAYSIZE(people))
-    {
-        struct person *p = &people[person_count++];
-        WCHAR *end = wcschr(at, '\n');
-
-        if (end) *end = 0;
-        p->name = at;
-        p->full = p->picture = (WCHAR *)L"";
-        if ((at = wcschr(at, '\t')))
-        {
-            *at++ = 0;
-            p->full = at;
-            if ((at = wcschr(at, '\t')))
-            {
-                *at++ = 0;
-                p->picture = at;
-            }
-        }
-        if (!*p->full) p->full = p->name;
-        if (!end) break;
-        at = end + 1;
-    }
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)

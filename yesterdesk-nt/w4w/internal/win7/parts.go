@@ -608,7 +608,6 @@ var defaultPlans = []string{"381b4222-f694-41f0-9685-ff5bb260df2e", "8c5e7fda-e8
 
 const flyoutKey = `Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray\\BattMeter\\Flyout`
 const fontsKey = `Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts`
-const internetOptionsKey = `HKCR\CLSID\{A3DD4F92-658A-410F-84FD-6FBBBEF2FFFE}`
 const cardspaceKey = `HKCR\CLSID\{78CB147A-98EA-4AA6-B0DF-C8681F69341C}`
 
 func edition(assets string) any {
@@ -728,27 +727,6 @@ func settingsDialogs(p *prefix, assets string) {
 			}()
 		}
 	}
-	inetcpl := filepath.Join(p.Path, "drive_c/w7/res/inetcpl.cpl")
-	if shellprefix.IsFile(pypath.Join(assets, "res/inetcpl.cpl")) && !shellprefix.IsFile(inetcpl) {
-		langDir := getStr(loadObject(pypath.Join(assets, "media.json")), "ui_language", "en-US")
-		p.place(pypath.Join(assets, "res/inetcpl.cpl"), inetcpl)
-		if mui := pypath.Join(assets, "res", langDir, "inetcpl.cpl.mui"); shellprefix.IsFile(mui) {
-			p.place(mui, pypath.Join(filepath.Dir(inetcpl), langDir, "inetcpl.cpl.mui"))
-		}
-		func() {
-			defer p.stop()
-			key, strs := internetOptionsKey, `@C:\w7\res\inetcpl.cpl`
-			p.regDefault(key, "Internet Options", "REG_SZ")
-			p.regKind(key, "LocalizedString", strs+",-4312", "REG_EXPAND_SZ")
-			p.regKind(key, "InfoTip", strs+",-4313", "REG_EXPAND_SZ")
-			p.reg(key, "System.ApplicationName", "Microsoft.InternetOptions")
-			p.regDword(key, "System.ControlPanel.Category", 3)
-			p.reg(key, "System.Software.TasksFileUrl", "Internal")
-			p.regDefault(key+`\DefaultIcon`, `C:\w7\res\inetcpl.cpl,-4487`, "REG_EXPAND_SZ")
-			p.regDefault(key+`\Shell\Open\Command`, `%SystemRoot%\System32\rundll32.exe `+
-				`%SystemRoot%\System32\shell32.dll,Control_RunDLL %SystemRoot%\System32\inetcpl.cpl`, "REG_EXPAND_SZ")
-		}()
-	}
 	if shellprefix.IsFile(pypath.Join(assets, "settings/powercpl.dll")) && len(shellprefix.RegistryValues(systemReg, flyoutKey)) == 0 {
 		func() {
 			defer p.stop()
@@ -806,6 +784,49 @@ func accounts(p *prefix) {
 	for _, i := range unset {
 		p.regDword(`HKLM\`+strings.ReplaceAll(uacKey, `\\`, `\`), uacDefaults[i].name, uacDefaults[i].value)
 	}
+}
+
+// "Share with" over Samba and network drives: the share and the network provider, and their helpers.
+var shareHelpers = [][2]string{{"linuxshare64.dll", "linuxshare.dll"}, {"smb-share", "smb-share"},
+	{"linuxnp64.dll", "linuxnp.dll"}, {"smb-connect", "smb-connect"}}
+
+const shareProvider = `C:\w7\bin\linuxshare.dll`
+
+const networkProviderKey = `System\CurrentControlSet\Services\linuxnp\NetworkProvider`
+
+// sharing makes Windows 7's ntshrui.dll (one of the settings files) share folders: Wine's own, which
+// 32-bit programs keep, has no shares. The library offers nothing while the Server service is stopped.
+func sharing(p *prefix, assets string) {
+	if !shellprefix.IsFile(pypath.Join(assets, "settings/ntshrui.dll")) {
+		return
+	}
+	folder := filepath.Join(p.Path, "drive_c/w7/bin")
+	bridge := pypath.Join(winerun.Root(), ".local/bridge")
+	for _, h := range shareHelpers {
+		if !shellprefix.IsFile(filepath.Join(bridge, h[0])) {
+			fmt.Printf("Share with left without shares: missing %s (run bridge-wm/build.sh)\n", h[0])
+			return
+		}
+	}
+	for _, h := range shareHelpers {
+		p.place(filepath.Join(bridge, h[0]), filepath.Join(folder, h[1]))
+	}
+	for _, helper := range []string{"smb-share", "smb-connect"} {
+		shellprefix.Must(os.Chmod(filepath.Join(folder, helper), 0o755))
+	}
+	systemReg := filepath.Join(p.Path, "system.reg")
+	provider := shellprefix.RegistryValues(systemReg, `Software\\yesterdesk-nt`)["ShareProvider"]
+	_, connects := shellprefix.RegistryValues(systemReg, strings.ReplaceAll(networkProviderKey, `\`, `\\`))["ProviderPath"]
+	if provider == `"`+strings.ReplaceAll(shareProvider, `\`, `\\`)+`"` && connects {
+		return
+	}
+	defer p.stop()
+	p.reg(`HKCU\Software\Wine\DllOverrides`, "ntshrui", "native,builtin")
+	p.reg(`HKLM\Software\yesterdesk-nt`, "ShareProvider", shareProvider)
+	// shortcut: 32-bit programs have no provider; add linuxnp.dll in syswow64 when one connects drives itself.
+	p.reg(`HKLM\`+networkProviderKey, "Name", "Microsoft Windows Network")
+	p.reg(`HKLM\`+networkProviderKey, "ProviderPath", `C:\w7\bin\linuxnp.dll`)
+	p.reg(`HKLM\System\CurrentControlSet\Control\NetworkProvider\Order`, "ProviderOrder", "linuxnp")
 }
 
 // Network Connections' classes that Wine's netman.dll serves in the process.
@@ -1294,8 +1315,9 @@ func mergeNames(old, new string) {
 	}
 }
 
-// Those that Wine has too: Windows 7's, where they are.
-var appOverrides = map[string][]string{"data": {"msado15", "oledb32", "msdaps", "msdasql"}, "accessories": {"uiribbon"}, "console": {"mmcndmgr"}}
+// Those that Wine has too: Windows 7's, where they are. ieproxy.dll marshals interfaces of every
+// program once Internet Explorer's registry is there (IServiceProvider); Wine's lacks them.
+var appOverrides = map[string][]string{"internet": {"ieproxy"}, "data": {"msado15", "oledb32", "msdaps", "msdasql"}, "accessories": {"uiribbon"}, "console": {"mmcndmgr"}, "commands": {"loadperf"}}
 
 // appDefaults: settings of Windows 7's programs (AppDefaults\PROGRAM,
 // subkey, name, value). Command Prompt's banner and ver show the Windows
@@ -1308,7 +1330,73 @@ var appOverrides = map[string][]string{"data": {"msado15", "oledb32", "msdaps", 
 // Windows 7's, it has no composition and docks at the top of the screen,
 // as on Windows 7 with the Basic or Classic theme.
 var appDefaults = map[string][][3]string{"cmd.exe": {{"", "Version", "win7"}, {`\DllOverrides`, "winbrand", "native"}},
-	"magnify.exe": {{"", "Version", "win7"}}}
+	"magnify.exe": {{"", "Version", "win7"}}, "msinfo32.exe": {{"", "Version", "win7"}},
+	"dxdiag.exe":     {{"", "Version", "win7"}, {`\DllOverrides`, "dxdiagn", "native"}},
+	"systeminfo.exe": {{"", "Version", "win7"}}, "netsh.exe": {{"", "Version", "win7"}, {`\DllOverrides`, "mprapi", "native"}},
+	"net1.exe":         {{"", "Version", "win7"}},
+	"sdbinst.exe":      {{`\DllOverrides`, "apphelp", "native"}},
+	"crash-report.exe": {{"", "Version", "win7"}, {`\DllOverrides`, "wer", "native"}, {`\DllOverrides`, "werui", "native"}},
+	"iexplore.exe":     append(ieEngine(), [3]string{"", "Version", "win7"}), "mshta.exe": append(ieEngine(), [3]string{"", "Version", "win7"}),
+	"hh.exe": append(ieEngine(), [3]string{"", "Version", "win7"}), "rundll32.exe": ieEngine(), "w7-rundll32.exe": ieEngine(),
+	"control.exe": ieEngine(), "w7-control.exe": ieEngine(), "mmc.exe": ieEngine(), "regedit.exe": ieEngine()}
+
+// ieEngine makes Internet Explorer 8's libraries native in one program. They only work together, and
+// Wine's keep serving all others: the programs here are Internet Explorer itself, those on its engine
+// (HTML Help, mshta.exe), the hosts of Internet Options and those that open HTML Help in their process.
+func ieEngine() (settings [][3]string) {
+	for _, name := range []string{"ieframe", "iertutil", "iedkcs32", "mshtml", "mshtmled", "msls31", "jscript",
+		"vbscript", "iepeers", "imgutil", "pngfilt", "dxtmsft", "dxtrans", "msrating", "licmgr10", "urlmon", "wininet",
+		"jsproxy", "mlang", "msfeeds", "itss", "hhctrl.ocx"} {
+		settings = append(settings, [3]string{`\DllOverrides`, name, "native"})
+	}
+	return settings
+}
+
+// appHosts: programs of other groups, or of Wine, that get their appDefaults with a group.
+var appHosts = map[string][]string{"commands": {"crash-report.exe"}, "internet": {"rundll32.exe", "w7-rundll32.exe", "control.exe", "w7-control.exe", "mmc.exe", "regedit.exe"}}
+
+const crashDebugger = `"Debugger"="C:\\w7\\bin\\crash-report.exe %ld %ld"`
+
+// appRegistry: what a group's own registry lacks or must not change. Internet Explorer: no HTML engine
+// in other programs (Wine's needs Gecko), web pages and Internet shortcuts stay with the Linux browser, a blank first page
+// without the welcome pages, which need the Internet, one process for the window and its tabs (the
+// second one needs COM's client impersonation, which Wine does not have), and what ie4uinit.exe
+// sets: without IconsVisible Internet Options hides the browser's own settings. The last two would start
+// rundll32.exe twice at a first logon to apply a provider's branding, which there is none of.
+// Commands: more.com takes file names only with the command extensions (a new user's values).
+var appRegistry = map[string][]string{"commands": {
+	// Only sdbinst.exe can use Microsoft's apphelp.dll: it calls a function that Wine's kernel32 lacks, and the shell crashed.
+	`[HKEY_CURRENT_USER\Software\Wine\DllOverrides]`, `"apphelp"="builtin"`, `"wer"="builtin"`,
+	// A program that crashed: Windows 7's window in place of Wine's debugger. Disabled: nothing is collected or sent.
+	`[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\Windows Error Reporting]`, `"Disabled"=dword:00000001`,
+	`[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\Windows\Windows Error Reporting]`, `"Disabled"=dword:00000001`,
+	`[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\AeDebug]`, `"Auto"="1"`, crashDebugger,
+	`[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug]`, `"Auto"="1"`, crashDebugger,
+	`[HKEY_CURRENT_USER\Software\Microsoft\Command Processor]`, `"EnableExtensions"=dword:00000001`,
+	`"CompletionChar"=dword:00000009`, `"PathCompletionChar"=dword:00000009`, `"DefaultColor"=dword:00000000`}, "internet": {
+	`[HKEY_CURRENT_USER\Software\Wine\DllOverrides]`, `"mshtml"=""`,
+	`[HKEY_LOCAL_MACHINE\Software\Classes\htmlfile\shell\open\command]`, `@="\"C:\\windows\\system32\\winebrowser.exe\" \"%1\""`,
+	`[HKEY_LOCAL_MACHINE\Software\Classes\htmlfile\shell]`, `@="open"`,
+	`[HKEY_LOCAL_MACHINE\Software\Classes\htmlfile\shell\open]`, `@=""`, `"MUIVerb"=-`,
+	`[-HKEY_LOCAL_MACHINE\Software\Classes\htmlfile\shell\open\ddeexec]`, `[-HKEY_LOCAL_MACHINE\Software\Classes\htmlfile\shell\opennew]`,
+	`[HKEY_LOCAL_MACHINE\Software\Classes\InternetShortcut\shell]`, `@="open"`, `"CLSID"=-`,
+	`[HKEY_LOCAL_MACHINE\Software\Classes\InternetShortcut\shell\open]`, `"CLSID"=-`, `"LegacyDisable"=-`,
+	`[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\SearchScopes]`, `"DefaultScope"="{0633EE93-D776-472f-A0FF-E1416B8B2E3A}"`,
+	`[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\SearchScopes\{0633EE93-D776-472f-A0FF-E1416B8B2E3A}]`, `"DisplayName"="Bing"`,
+	`"URL"="http://www.bing.com/search?q={searchTerms}&FORM=IE8SRC"`,
+	`[HKEY_LOCAL_MACHINE\Software\Clients\StartMenuInternet\IEXPLORE.EXE\InstallInfo]`, `"IconsVisible"=dword:00000001`,
+	`[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\Main]`, `"Start Page"="about:blank"`, `"Check_Associations"="no"`,
+	`"NoUpdateCheck"=dword:00000001`, `"TabProcGrowth"=dword:00000000`, `"DisableFirstRunCustomize"=dword:00000001`,
+	`"IE8RunOnceLastShown"=dword:00000001`, `"IE8RunOncePerInstallCompleted"=dword:00000001`, `"IE8RunOnceCompleted"=dword:00000001`,
+	`[-HKEY_LOCAL_MACHINE\Software\Microsoft\Active Setup\Installed Components\>{60B49E34-C7CC-11D0-8953-00A0C90347FF}]`,
+	`[-HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\Active Setup\Installed Components\>{60B49E34-C7CC-11D0-8953-00A0C90347FF}]`}}
+
+// appLinks: Start menu items that Windows makes for each user (ie4uinit.exe), not from a manifest.
+var appLinks = map[string][]any{"internet": {
+	pyjson.NewObject("destinationPath", programsMenu, "destinationName", "Internet Explorer.lnk",
+		"targetPath", `C:\Program Files (x86)\Internet Explorer\iexplore.exe`, "arguments", "", "iconPath", "", "description", ""),
+	pyjson.NewObject("destinationPath", programsMenu, "destinationName", "Internet Explorer (64-bit).lnk",
+		"targetPath", `C:\Program Files\Internet Explorer\iexplore.exe`, "arguments", "", "iconPath", "", "description", "")}}
 
 // Windows 7's GM collection and the synth driver.
 var midiDrivers = [][3]string{{"swsynth64.dll", `C:\w7\bin\swsynth.dll`, "/reg:64"},
@@ -1360,7 +1448,7 @@ func apps(p *prefix, assets string) {
 				it := asObject(f)
 				target := cPath(p, str(it, "target"))
 				name := pystr.Lower(pypath.Name(target))
-				if strings.HasSuffix(name, ".exe") {
+				if strings.HasSuffix(name, ".exe") || strings.HasSuffix(name, ".com") || strings.HasSuffix(name, ".cpl") {
 					programs = append(programs, name)
 					for _, arch := range []string{"x86_64", "i386"} {
 						if shellprefix.IsFile(filepath.Join(p.WineRoot(), "lib/wine", arch+"-windows", name)) {
@@ -1370,6 +1458,9 @@ func apps(p *prefix, assets string) {
 					}
 				}
 				p.place(pypath.Join(assets, str(it, "source")), target)
+			}
+			if report := pypath.Join(winerun.Root(), ".local/bridge/crash-report.exe"); group == "commands" && shellprefix.IsFile(report) {
+				p.place(report, cPath(p, `C:\w7\bin\crash-report.exe`))
 			}
 			markerPath := filepath.Join(p.Path, ".w7-apps-"+group)
 			texts := []string{pypath.Join(assets, "registry-apps-"+group+".reg"), pypath.Join(assets, "registry-apps-"+group+"-wow64.reg")}
@@ -1396,7 +1487,7 @@ func apps(p *prefix, assets string) {
 			// Settings go to every program of the group with some, those
 			// Wine has too (Command Prompt) and the others (Magnifier).
 			var defaulted []string
-			for _, name := range programs {
+			for _, name := range append(programs, appHosts[group]...) {
 				if _, ok := appDefaults[name]; ok && !unique["defaults:"+name] {
 					unique["defaults:"+name] = true
 					defaulted = append(defaulted, name)
@@ -1408,6 +1499,7 @@ func apps(p *prefix, assets string) {
 					all = append(all, "\n"+name+d[0]+": "+d[1]+"="+d[2]...)
 				}
 			}
+			all = append(all, strings.Join(appRegistry[group], "\n")...)
 			digest := sha256Hex(all)
 			if shellprefix.IsFile(markerPath) {
 				if f := pystr.Fields(shellprefix.ReadText(markerPath)); len(f) > 0 && f[0] == digest {
@@ -1422,23 +1514,31 @@ func apps(p *prefix, assets string) {
 						p.timed(600, regedit, "/s", windowsPath(texts[i]))
 					}
 				}
+				lines := []string{"Windows Registry Editor Version 5.00", "", `[HKEY_CURRENT_USER\Software\Wine\DllOverrides]`}
 				for _, name := range appOverrides[group] {
-					p.reg(`HKCU\Software\Wine\DllOverrides`, name, "native,builtin")
+					lines = append(lines, fmt.Sprintf(`"%s"="native,builtin"`, name))
 				}
 				for _, name := range sorted {
-					p.reg(`HKCU\Software\Wine\DllOverrides`, name, "native")
+					lines = append(lines, fmt.Sprintf(`"%s"="native"`, name))
 				}
 				for _, name := range defaulted {
 					for _, d := range appDefaults[name] {
-						p.reg(`HKCU\Software\Wine\AppDefaults\`+name+d[0], d[1], d[2])
+						lines = append(lines, "", `[HKEY_CURRENT_USER\Software\Wine\AppDefaults\`+name+d[0]+"]",
+							fmt.Sprintf(`"%s"="%s"`, d[1], d[2]))
 					}
 				}
+				lines = append(append(lines, ""), appRegistry[group]...)
+				registry := filepath.Join(p.Path, "drive_c/w7/apps.reg")
+				shellprefix.Must(os.MkdirAll(filepath.Dir(registry), 0o777))
+				shellprefix.Must(textenc.WriteUTF16(registry, strings.Join(lines, "\r\n")+"\r\n"))
+				p.timed(600, "regedit", "/s", windowsPath(registry))
+				shellprefix.Must(os.Remove(registry))
 				if !shellprefix.IsFile(markerPath) {
 					shortcuts, ok := item(data, "shortcuts").([]any)
 					if !ok {
 						panic(fmt.Errorf("TypeError: shortcuts is not a list"))
 					}
-					links(p, shortcuts)
+					links(p, append(shortcuts, appLinks[group]...))
 				}
 				p.wait()
 			}()
@@ -1538,10 +1638,15 @@ func eudc(p *prefix) {
 }
 
 // linkPath is the Windows path of the Start menu item IT, in Windows 7's folders (programFolders); false for none.
+const programsMenu = `C:\ProgramData\Microsoft\Windows\Start Menu\Programs`
+
 func linkPath(p *prefix, it *pyjson.Object) (string, bool) {
-	programs := `C:\ProgramData\Microsoft\Windows\Start Menu\Programs`
+	programs := programsMenu
 	folder := strings.TrimRight(str(it, "destinationPath"), `\`)
 	for _, root := range []string{programs, `C:\users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs`} {
+		if pystr.Lower(folder) == pystr.Lower(root) {
+			return programs + `\` + str(it, "destinationName"), true
+		}
 		if strings.HasPrefix(pystr.Lower(folder), pystr.Lower(root)+`\`) {
 			runes := []rune(folder)
 			sub := string(runes[min(len([]rune(root))+1, len(runes)):])

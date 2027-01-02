@@ -52,7 +52,7 @@ var shellOnly = []string{"sndvolsso", "shacct", "authui", "printui", "compstui"}
 // Wine's programs that keep Wine's shell DLLs.
 var winePrograms = []string{"explorer.exe", "winemenubuilder.exe", "winebrowser.exe", "wineboot.exe", "services.exe",
 	"plugplay.exe", "winedevice.exe", "rpcss.exe", "svchost.exe", "conhost.exe", "start.exe",
-	"control.exe", "rundll32.exe", "winecfg.exe", "uninstaller.exe", "winefile.exe"}
+	"control.exe", "rundll32.exe"}
 
 // Read only for their resources: placed in system32, no override.
 var resources = []string{"imageres", "sud", "DeviceCenter"}
@@ -231,6 +231,19 @@ func (p *prefix) overrides() {
 		p.reg(`HKCU\Software\Wine\AppDefaults\w7-explorer.exe\DllOverrides`, name, "native")
 	}
 	p.reg(`HKCU\Software\Wine\AppDefaults\dllhost.exe\DllOverrides`, "comctl32", "builtin")
+	// Programs read icons and properties of C:\windows\explorer.exe ("Open" in folder windows), so it is
+	// Windows 7's file; what runs under this name stays Wine's, which starts the shell's.
+	p.reg(`HKCU\Software\Wine\DllOverrides`, "explorer.exe", "builtin")
+	shell := filepath.Join(p.Path, "drive_c/w7/w7-explorer.exe")
+	if shellprefix.IsFile(shell) {
+		windows := filepath.Join(p.Path, "drive_c/windows")
+		for _, folder := range []string{windows, filepath.Join(windows, "system32")} {
+			p.place(shell, filepath.Join(folder, "explorer.exe"))
+			for _, mui := range shellprefix.Glob(filepath.Join(p.Path, "drive_c/w7"), "*/w7-explorer.exe.mui") {
+				p.place(mui, filepath.Join(folder, filepath.Base(filepath.Dir(mui)), "explorer.exe.mui"))
+			}
+		}
+	}
 	for _, vs := range [][2]string{{"/reg:64", "system32"}, {"/reg:32", "syswow64"}} {
 		p.Run("reg", "add", `HKCR\CLSID\`+proxyClsid+`\InProcServer32`, "/ve", "/t", "REG_EXPAND_SZ",
 			"/d", `%SystemRoot%\`+vs[1]+`\`+proxyName+".dll", "/f", vs[0])

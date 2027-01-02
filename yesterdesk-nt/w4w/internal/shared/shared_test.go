@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"yesterdesk-nt/w4w/internal/shellprefix"
 	"yesterdesk-nt/w4w/internal/xattr"
 )
 
@@ -389,6 +390,17 @@ func TestProgramVersion(t *testing.T) {
 	}
 }
 
+func TestProductName(t *testing.T) {
+	r := NewRegistry()
+	for shell, want := range map[string]string{"xp": `"Microsoft Windows XP"`, "other": ""} {
+		delete(r.Keys, `software\\microsoft\\windows nt\\currentversion`)
+		productName(r, shell)
+		if v, _ := r.get(`software\\microsoft\\windows nt\\currentversion`, `"productname"`); v.Data != want {
+			t.Errorf("%s: %s, not %s", shell, v.Data, want)
+		}
+	}
+}
+
 func TestPrepare(t *testing.T) {
 	p, a, b := templates(t)
 	old := filepath.Join(filepath.Dir(a), "old")
@@ -733,4 +745,42 @@ func TestImportLarge(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, p.Dir, "drive_c/Games/data.pak", big)
+}
+
+// After an update of Wine the shell's values come back where Wine's are, and nothing that the
+// stage wrote afterwards is undone.
+func TestRestoreAfterWineUpdate(t *testing.T) {
+	p := Prefix{t.TempDir()}
+	template := t.TempDir()
+	put := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(p.layer("win7", "system.reg"), hive("[Software\\\\A] 1\n\"name\"=\"Computer\"\n\"new\"=\"1\"\n\n[System\\\\S] 1\n\"path\"=\"old\"\n"))
+	now := hive("[Software\\\\A] 1\n\"name\"=\"My Computer\"\n\"new\"=\"3\"\n\n[System\\\\S] 1\n\"path\"=\"wine\"\n")
+	put(filepath.Join(template, "system.reg"), now)
+	put(filepath.Join(template, shellprefix.WineWrote), "[Software\\\\A] 1\n\"name\"=\"My Computer\"\n\n[Software\\\\A] 1\n\"new\"=\"2\"\n[System\\\\S] 1\n\"path\"=\"wine\"\n")
+	system := ParseRegistry([]byte(now))
+	if err := p.restore("win7", template, system); err != nil {
+		t.Fatal(err)
+	}
+	file, err := ReadRegistry(filepath.Join(template, "system.reg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*Registry{system, file} {
+		for _, want := range [][3]string{{`software\\a`, `"name"`, `"Computer"`}, {`software\\a`, `"new"`, `"3"`}, {`system\\s`, `"path"`, `"wine"`}} {
+			if v, _ := r.get(want[0], want[1]); v.Data != want[2] {
+				t.Errorf("%s %s is %s, want %s", want[0], want[1], v.Data, want[2])
+			}
+		}
+	}
+	if shellprefix.IsFile(filepath.Join(template, shellprefix.WineWrote)) {
+		t.Error("the note is still there")
+	}
 }

@@ -18,7 +18,6 @@ SESSIONS = Path('/usr/share/xsessions')
 APP = Path('/opt/yesterdesk/usr')
 NEW_USER = STATE / 'guest'  # what Windows sets up for a new user, which every guest starts with
 KEPT = STATE / 'kept/windows'  # for root alone: nobody can change the Windows that will see passwords
-KEPT_XP = STATE / 'kept/xp'  # the same for LogonUI.exe of Windows XP
 SCREENS = STATE / 'screens'  # the files of the other logons, which nobody can change either
 LOGO = STATE / 'logo.gif'
 NT = Path('/opt/yesterdesk-nt')
@@ -37,8 +36,9 @@ SYSTEMS = {
                     'fonts/tahoma*.ttf', 'fonts/msgothic.ttc'),
     'xp': System('Windows XP', 'yesterdesk-xp', 'session.json', 'assets', 'system32/logonui.exe', 'system32/duser.dll', 'system32/msgina.dll', 'system32/winlogon.exe',
                  'cpl/logon.scr', 'themes/Luna/luna.msstyles', 'pictures/*.bmp', *(f'fonts/{name}' for name in ('msgothic.ttc', 'arial*.ttf', 'tahoma*.ttf', 'framd*.ttf', 'micross.ttf'))),
-    'win7': System('Windows 7', 'yesterdesk-win7', 'win7-session.json', 'assets-win7', 'system32/authui.dll', 'system32/*/authui.dll.mui', 'system32/imageres.dll',
-                   'branding/shellbrd.dll', 'branding/basebrd.dll', 'pictures/user.bmp', 'fonts/*.tt?'),
+    'win7': System('Windows 7', 'yesterdesk-win7', 'win7-session.json', 'assets-win7', *(f'system32/{name}.dll' for name in ('authui', 'dui70', 'duser', 'imageres', 'profapi', 'propsys',
+                   'shacct', 'shell32', 'shlwapi', 'sndvolsso', 'winbrand')), 'system32/*/*.mui', 'logon/*', 'logon/*/*.mui', 'sxs/comctl32.dll', 'sxs/*/comctl32.dll.mui', 'registry.reg', 'themes/Aero/aero.msstyles', 'themes/Aero/*/aero.msstyles.mui',
+                   'branding/shellbrd.dll', 'branding/basebrd.dll', 'branding/*/basebrd.dll.mui', 'pictures/user.bmp', 'fonts/*.tt?'),
     'reactos': System('ReactOS', 'yesterdesk-reactos', 'reactos-session.json', 'assets-reactos', 'system32/msgina.dll', 'wallpaper/Nebula.bmp',
                       'fonts/tahoma*.ttf', 'fonts/DroidSansFallback.ttf'),
 }
@@ -441,45 +441,80 @@ def refresh(name, system):
     return True
 
 
-# LogonUI.exe of Windows XP with its library duser.dll, and our shgina.dll, which it asks about users and passwords.
-WINE = {'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'duser,msgina,shgina=n;mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d',
-        'YESTERDESK_NT_EXTERNAL_SHELL': '1', 'YESTERDESK_NT_SMOOTHING': '0'}
+# The logons that Microsoft's LogonUI.exe shows: our library that tells it the users and checks the passwords,
+# the program, and what Wine must know.
+WINE = {'WINEDEBUG': '-all', 'YESTERDESK_NT_EXTERNAL_SHELL': '1'}
+NO_WINE = 'mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d'
+LOGONUI = {
+    'xp': ('shgina.dll', ['C:/windows/syswow64/logonui.exe'], {'WINEDLLOVERRIDES': f'duser,msgina,shgina=n;{NO_WINE}', 'YESTERDESK_NT_SMOOTHING': '0'}),
+    'win7': ('logon7.dll', ['C:/windows/system32/rundll32.exe', 'logon7.dll,Run'],
+             {'WINEDLLOVERRIDES': f'authui,comctl32,dui70,duser,profapi,propsys,shacct,shell32,shlwapi,sndvolsso,winbrand=n,b;{NO_WINE}', 'YESTERDESK_NT_SMOOTHING': '1', 'YESTERDESK_NT_SHELL': 'win7'}),
+}
 
 
-def keep_xp():
-    """Makes the Wine folder in which LogonUI.exe runs, when its files or Wine are new."""
-    screen, library, wine = SCREENS / 'xp', NT / 'bridge/shgina.dll', NT / 'wine/bin/wine'
+def files_of_logonui(name, screen):
+    """(file, folder in C:) for each that LogonUI.exe needs."""
+    if name == 'xp':
+        return [(screen / 'system32' / file, 'windows/syswow64') for file in ('logonui.exe', 'duser.dll', 'msgina.dll')]
+    system, needed = 'windows/system32', [screen / 'logon/LogonUI.exe', screen / 'sxs/comctl32.dll']
+    return [(needed[0], system), (needed[1], 'w7'), (screen / 'themes/Aero/aero.msstyles', 'windows/Resources/Themes/Aero'),
+            (screen / 'branding/shellbrd.dll', 'windows/Branding/ShellBrd'), (screen / 'pictures/user.bmp', 'ProgramData/Microsoft/User Account Pictures'),
+            *((file, 'windows/Branding/Basebrd') for file in (screen / 'branding').rglob('basebrd.dll*')),
+            *((file, system) for folder in ('system32', 'logon') for file in (screen / folder).glob('*.*') if file not in needed),
+            *((file, f'{system}/{file.parent.name}') for folder in ('system32', 'logon') for file in (screen / folder).glob('*/*.mui')),
+            *((file, system) for file in (screen / 'system32').glob('*/win*.exe.mui')),  # logon7.dll has its texts there
+            *((file, f'w7/{file.parent.name}') for file in (screen / 'sxs').glob('*/*.mui')),
+            *((file, f'windows/Resources/Themes/Aero/{file.parent.name}') for file in (screen / 'themes/Aero').glob('*/*.mui'))]
+
+
+def settings_of_logonui(name, screen):
+    """What is run in Wine to register them."""
+    if name == 'xp':
+        return [['reg', 'add', *entry, '/f'] for entry in (
+            *((f'HKLM\\Software\\Classes\\CLSID\\{{60664caf-af0d-000{kind}-a300-5c7d25ff22a0}}\\InprocServer32', '/ve', '/d', 'shgina.dll', '/reg:32') for kind in '3457'),
+            *(('HKCU\\Control Panel\\Colors', '/v', name, '/d', color) for name, color in (('InfoWindow', '255 255 225'), ('ButtonFace', '236 233 216'))))]
+    return [['regedit', '/s', f'Z:{screen}/registry.reg'.replace('/', '\\')],
+            [NT / 'bridge/theme-settings.exe', 'msstyles', 'C:\\windows\\Resources\\Themes\\Aero\\aero.msstyles', 'NormalColor', 'NormalSize'],
+            ['reg', 'add', 'HKCU\\Software\\Wine\\X11 Driver', '/v', 'Managed', '/d', 'N', '/f'],  # no window manager gives a second window the keyboard
+            ['reg', 'add', 'HKLM\\System\\Setup', '/v', 'SystemSetupInProgress', '/t', 'REG_DWORD', '/d', '0', '/f'],  # Utilman.exe ends without it
+            ['reg', 'add', 'HKLM\\Software\\yesterdesk-nt', '/v', 'AccountProvider', '/d', 'logon7.dll', '/f']]
+
+
+def keep_logonui(name):
+    """Makes the Wine folder in which LogonUI.exe runs, when its files or Wine are new, and gives that folder."""
+    screen, library, wine, kept = SCREENS / name, NT / 'bridge' / LOGONUI[name][0], NT / 'wine/bin/wine', STATE / 'kept' / name
     state = (screen / 'state').read_text() + ''.join(f'{file.stat().st_mtime_ns} ' for file in (library, wine, NT / 'wine/yesterdesk-nt-patches'))
-    signature = KEPT_XP.with_name('xp-state')
-    if KEPT_XP.is_dir() and signature.is_file() and signature.read_text() == state:
-        return
-    account, new = pwd.getpwnam(USER), STATE / 'new-xp'
+    signature = kept.with_name(f'{name}-state')
+    if kept.is_dir() and signature.is_file() and signature.read_text() == state:
+        return kept
+    account, new = pwd.getpwnam(USER), STATE / f'new-{name}'
     who = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[], cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=180)
     shutil.rmtree(new, ignore_errors=True)
     new.mkdir(mode=0o700)
     os.chown(new, account.pw_uid, account.pw_gid)
-    environment = {**LANGUAGE, **WINE, 'PATH': PATH, 'HOME': str(new), 'WINEPREFIX': str(new / 'wine')}
+    environment = {**LANGUAGE, **WINE, **LOGONUI[name][2], 'PATH': PATH, 'HOME': str(new), 'WINEPREFIX': str(new / 'wine')}
     subprocess.run([wine, 'wineboot', '--init'], env=environment, **who)
-    windows = new / 'wine/drive_c/windows'
-    for file in (*(screen / 'system32' / name for name in ('logonui.exe', 'duser.dll', 'msgina.dll')), library):
-        shutil.copyfile(file, windows / 'syswow64' / file.name)
-    for file in (screen / 'fonts').iterdir():
-        shutil.copyfile(file, windows / 'Fonts' / file.name)
-    for entry in (*((f'HKLM\\Software\\Classes\\CLSID\\{{60664caf-af0d-000{kind}-a300-5c7d25ff22a0}}\\InprocServer32', '/ve', '/d', 'shgina.dll', '/reg:32') for kind in '3457'),
-                  *(('HKCU\\Control Panel\\Colors', '/v', name, '/d', color) for name, color in (('InfoWindow', '255 255 225'), ('ButtonFace', '236 233 216')))):
-        subprocess.run([wine, 'reg', 'add', *entry, '/f'], env=environment, **who)
+    drive = new / 'wine/drive_c'
+    files = files_of_logonui(name, screen)
+    for file, folder in (*files, (library, files[0][1]), *((file, 'windows/Fonts') for file in (screen / 'fonts').iterdir())):
+        target = drive / folder / file.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)
+        shutil.copyfile(file, target)
+    for path in (drive, *drive.rglob('*')):
+        os.chown(path, account.pw_uid, account.pw_gid, follow_symlinks=False)
+    for command in settings_of_logonui(name, screen):
+        subprocess.run([wine, *command], env=environment, **who)
     subprocess.run([wine.with_name('wineserver'), '-k', '-w'], env=environment, **{**who, 'check': False})
-    for path in (windows / 'syswow64', windows / 'Fonts'):
-        for file in path.iterdir():
-            if not file.is_symlink(): os.chown(file, account.pw_uid, account.pw_gid)
-    KEPT_XP.parent.mkdir(mode=0o700, exist_ok=True)
-    shutil.rmtree(KEPT_XP, ignore_errors=True)
-    (new / 'wine').rename(KEPT_XP)
+    kept.parent.mkdir(mode=0o700, exist_ok=True)
+    shutil.rmtree(kept, ignore_errors=True)
+    (new / 'wine').rename(kept)
     signature.write_text(state)
     shutil.rmtree(new)
+    return kept
 
 
-def people_of_xp():
+def people_of_logonui():
     """A line for each user: name, full name, picture."""
     lines = []
     for name in sorted(users(), key=str.casefold):
@@ -515,11 +550,10 @@ def command_of(name, install, environment):
         return [APP.parent / 'AppRun', '--desktop-session', '--drive-c', throwaway(KEPT) / 'Windows98']
     screen = SCREENS / name
     environment.update(XCURSOR_PATH=f'{screen}/icons:/usr/share/icons', XCURSOR_THEME=f'yesterdesk-nt-{name}')
-    if name == 'xp' and not broken.get(name):  # else the drawn one
+    if name in LOGONUI and not broken.get(name):  # else the drawn one
         try:
-            keep_xp()
-            environment.update(WINE, WINEPREFIX=str(throwaway(KEPT_XP)), YESTERDESK_LOGON=people_of_xp())
-            return [NT / 'wine/bin/wine', 'C:/windows/syswow64/logonui.exe']
+            environment.update(WINE, **LOGONUI[name][2], WINEPREFIX=str(throwaway(keep_logonui(name))), YESTERDESK_LOGON=people_of_logonui())
+            return [NT / 'wine/bin/wine', *LOGONUI[name][1]]
         except (OSError, KeyError, subprocess.SubprocessError) as error:
             log(f'LogonUI.exe: {error!r}')
     words = [NT / f'bridge/{name}-greeter', '--assets', screen]
@@ -603,8 +637,8 @@ def one_screen(server, there, name, install, picked, account, who):
                     return False
                 continue
             kind, *rest = receive(ours)
-            if kind == 'suspend':
-                subprocess.run(['systemctl', 'suspend'])
+            if kind in ('suspend', 'hibernate'):
+                subprocess.run(['systemctl', kind])
                 continue
             if kind != 'login' or len(rest) != 2:
                 break  # the logon has ended

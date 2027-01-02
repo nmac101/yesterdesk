@@ -1,0 +1,8 @@
+LIBRARY logon7.dll
+EXPORTS
+  Run PRIVATE
+  AccountProviderUserEnum PRIVATE
+  AccountProviderUserGetInfo PRIVATE
+  AccountProviderLookupSid PRIVATE
+  AccountProviderLookupName PRIVATE
+  AccountProviderLogonUser PRIVATE

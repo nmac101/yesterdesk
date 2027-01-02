@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -195,6 +196,36 @@ func withoutMenuBuilder(env []string) []string {
 	return Env(env, name+"="+overrides+off)
 }
 
+// ownPrograms are the Wine programs that setup itself uses and that Microsoft's
+// replace in the prefix's Windows folder.
+var ownPrograms = []string{"regedit", "reg", "attrib", "regsvr32"}
+
+// ownProgram is CMD and ENV with Wine's own 64- or 32-bit file of one of ownPrograms, from
+// Wine's folder: the prefix may have Microsoft's in its place, XP's only 32-bit.
+func ownProgram(cmd, env []string) ([]string, []string) {
+	if len(cmd) < 2 {
+		return cmd, env
+	}
+	path := strings.ToLower(strings.ReplaceAll(cmd[1], `\`, "/"))
+	name := strings.TrimSuffix(path[strings.LastIndex(path, "/")+1:], ".exe")
+	folder := strings.TrimSuffix(path[:strings.LastIndex(path, "/")+1], "/")
+	machine := map[string]string{"": "x86_64", "c:/windows": "x86_64", "c:/windows/system32": "x86_64",
+		"c:/windows/syswow64": "i386"}[folder]
+	wine, err := exec.LookPath(cmd[0])
+	if machine == "" || !slices.Contains(ownPrograms, name) || err != nil {
+		return cmd, env
+	}
+	if wine, err = filepath.EvalSymlinks(wine); err != nil {
+		return cmd, env
+	}
+	file := filepath.Join(filepath.Dir(wine), "../lib/wine", machine+"-windows", name+".exe")
+	if _, err := os.Stat(file); err != nil {
+		return cmd, env
+	}
+	overrides, _ := Getenv(env, "WINEDLLOVERRIDES")
+	return append([]string{cmd[0], file}, cmd[2:]...), Env(env, "WINEDLLOVERRIDES="+overrides+";"+name+".exe=b")
+}
+
 func runOnce(o Opts, cmd ...string) (int, error) {
 	ctx := context.Background()
 	if o.Timeout > 0 {
@@ -205,7 +236,9 @@ func runOnce(o Opts, cmd ...string) (int, error) {
 	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
 	c.Env = o.Env
 	if filepath.Base(cmd[0]) == "wine" {
-		c.Env = withoutMenuBuilder(o.Env)
+		var args []string
+		args, c.Env = ownProgram(cmd, withoutMenuBuilder(o.Env))
+		c.Args = args
 	}
 	c.Dir = o.Dir
 	switch {

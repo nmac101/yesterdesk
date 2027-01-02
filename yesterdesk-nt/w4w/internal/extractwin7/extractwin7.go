@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -46,7 +47,7 @@ const rtGroupIcon = 14
 
 // ExtractVersion is EXTRACT_VERSION: bump when the extracted files change;
 // setup.sh then extracts again.
-const ExtractVersion = 50
+const ExtractVersion = 52
 
 // languages: the image's language -> our language (the session's and the prefix's).
 var languages = map[string]string{"ja-JP": "ja", "en-US": "en"}
@@ -160,7 +161,9 @@ var settings = []string{"timedate.cpl", "mmsys.cpl", "powercfg.cpl", "powercpl.d
 	"wpccpl.dll", "Wpc.dll", "infocardcpl.cpl", "infocardapi.dll", "icardres.dll", "Vault.dll",
 	"intl.cpl", "fontext.dll", "fms.dll", "input.dll", "PhotoMetadataHandler.dll", "mctres.dll",
 	"SearchFolder.dll", "Bubbles.scr", "Mystify.scr", "PhotoScreensaver.scr", "Ribbons.scr",
-	"scrnsave.scr", "ssText3d.scr", "appwiz.cpl", "osbaseln.dll", "console.dll"}
+	"scrnsave.scr", "ssText3d.scr", "appwiz.cpl", "osbaseln.dll", "console.dll",
+	// Explorer's "Share with" and the Sharing tab, over Samba (`w4w win7`), and the Network folder
+	"ntshrui.dll", "networkexplorer.dll"}
 
 // settingsComponents: their registrations (registry-settings.reg).
 var settingsComponents = []string{"microsoft-windows-timedate", "microsoft-windows-mmsys", "microsoft-windows-display",
@@ -188,7 +191,9 @@ var settingsComponents = []string{"microsoft-windows-timedate", "microsoft-windo
 	// search-ms: links run
 	"microsoft-windows-search-explorer",
 	// Programs and Features and the Create Shortcut wizard
-	"microsoft-windows-appwiz"}
+	"microsoft-windows-appwiz",
+	// "Share with"
+	"microsoft-windows-ntshrui"}
 
 // settingsWow64: the 32-bit ones of settings, with their registrations
 // (registry-settings-wow64.reg): Programs and Features uninstalls 32-bit
@@ -381,14 +386,57 @@ var apps = []appGroup{
 		"msrd2x40.dll", "msrd3x40.dll", "msrepl40.dll", "msexch40.dll", "msexcl40.dll", "msltus40.dll",
 		"mspbde40.dll", "mstext40.dll", "msxbde40.dll", "expsrv.dll", "vbajet32.dll")},
 	{"console", archApps("amd64", "mmc.exe", "mmcndmgr.dll", "filemgmt.dll", "services.msc", "servdeps.dll", "devmgr.dll")},
-	{toolsGroup, append(archApps("amd64", "notepad.exe", "regedit.exe", "clb.dll", "ulib.dll", "winver.exe"),
-		archApps("wow64", "notepad.exe", "regedit.exe", "clb.dll", "ulib.dll")...)},
+	{toolsGroup, append(archApps("amd64", append(tools, "winver.exe")...), archApps("wow64", tools...)...)},
+	{commandsGroup, append(append(archApps("amd64", commands...), archApps("wow64", commands...)...),
+		archApps("amd64", "klist.exe", "PnPutil.exe")...)},
+	{"internet", append(archApps("amd64", internet...), archApps("wow64", internet...)...)},
 	{shortcutsGroup, archApps("amd64", "explorer.exe")},
 }
 
-// toolsGroup is Notepad, Registry Editor and "About Windows". Notepad is in two components
-// (C:\windows and system32), and both are installed.
+// internet is Internet Explorer 8 and what runs on its engine: HTML Help, mshta.exe and Internet
+// Options. Its libraries are native in these programs only (`w4w win7`, appDefaults).
+var internet = []string{"iexplore.exe", "ieframe.dll", "iertutil.dll", "ieproxy.dll", "iedkcs32.dll", "inetcpl.cpl",
+	"mshtml.dll", "mshtmled.dll", "msls31.dll", "jscript.dll", "vbscript.dll", "iepeers.dll", "imgutil.dll", "pngfilt.dll",
+	"dxtmsft.dll", "msrating.dll", "licmgr10.dll", "urlmon.dll", "wininet.dll", "mlang.dll", "msfeeds.dll", "url.dll",
+	"mshta.exe", "hh.exe", "itss.dll", "IEShims.dll", "mshtmler.dll", "mstime.dll",
+	// Components without a program: interfaces between IE's processes, zones and defaults, and the
+	// controls that Microsoft has switched off
+	componentPrefix + "ie-ieproxy-legacy", componentPrefix + "ieframe-optional", componentPrefix + "ie-internetexplorer",
+	componentPrefix + "i..ntrolpanel-optional", componentPrefix + "i..s-platform-optional",
+	componentPrefix + "ie-htmlactivexcompat", componentPrefix + "activexcompat"}
+
+// helpFolder holds C:\Windows\Help in the output.
+const helpFolder = "apps/internet/help/"
+
+// componentPrefix starts a name in apps that is a component, not a file.
+const componentPrefix = "microsoft-windows-"
+
+// commandsGroup is the Command Prompt's programs, in place of Wine's, and the libraries that
+// they need and Wine lacks (netsh's helpers too). Only these files of their components are
+// taken, and only netsh's registry entries: the others belong to services, which are Wine's.
+const commandsGroup = "commands"
+
+var commands = []string{"ARP.EXE", "attrib.exe", "cacls.exe", "icacls.exe", "certutil.exe", "chcp.com", "cscript.exe",
+	"expand.exe", "extrac32.exe", "fc.exe", "find.exe", "findstr.exe", "fsutil.exe", "HOSTNAME.EXE", "ipconfig.exe",
+	"lodctr.exe", "unlodctr.exe", "makecab.exe", "mode.com", "more.com", "net.exe", "net1.exe", "netsh.exe", "NETSTAT.EXE",
+	"PING.EXE", "reg.exe", "regini.exe", "Robocopy.exe", "runas.exe", "sc.exe", "schtasks.exe", "sdbinst.exe", "SecEdit.exe",
+	"setx.exe", "shutdown.exe", "sort.exe", "subst.exe", "systeminfo.exe", "taskkill.exe", "tasklist.exe", "timeout.exe",
+	"tree.com", "where.exe", "whoami.exe", "xcopy.exe",
+	"ifsutil.dll", "ulib.dll", "netmsg.dll", "neth.dll", "browcli.dll", "loadperf.dll", "framedynos.dll", "certcli.dll", "ureg.dll",
+	"apphelp.dll", "netutils.dll", "mfc42u.dll", "scecli.dll", "mprmsg.dll", "nci.dll", "winnsi.dll", "ifmon.dll", "netiohlp.dll",
+	"whhelper.dll", "mprapi.dll",
+	"wer.dll", "werui.dll"} // the window of a program that crashed (session/crash-report.c)
+
+// netshKey: the registry entries that commandsGroup takes.
+const netshKey = `\SOFTWARE\Microsoft\NetSh"`
+
+// toolsGroup is Windows' small tools, in place of Wine's: Notepad, Registry Editor, "About
+// Windows", DirectX Diagnostic Tool, System Information and others. Notepad, System Information
+// and write.exe are in two components (two folders), and both are installed.
 const toolsGroup = "tools"
+
+var tools = []string{"notepad.exe", "regedit.exe", "clb.dll", "ulib.dll", "dxdiag.exe", "dxdiagn.dll", "msinfo32.exe",
+	"joy.cpl", "msiexec.exe", "regsvr32.exe", "wscript.exe", "write.exe"}
 
 // shortcutsGroup is the group of apps whose components give their Start menu
 // items only.
@@ -571,6 +619,23 @@ func appComponents(paths *omap.Map[string, string], langDir string) *omap.Map[ap
 			if f.arch != "amd64" {
 				prefixes = map[string]bool{"wow64": true, "x86": true}
 			}
+			if strings.HasPrefix(f.name, componentPrefix) {
+				var stems []string
+				for stem := range manifestDir {
+					arch, rest, _ := strings.Cut(stem, "_")
+					if name, _, _ := strings.Cut(rest, "_"); prefixes[arch] && name == f.name {
+						stems = append(stems, stem)
+					}
+				}
+				if len(stems) == 0 {
+					panic(exit.Fail("Not in this Windows 7 image: %s (%s)", f.name, f.arch))
+				}
+				sort.Strings(stems)
+				stem := sortByVersion(stems)[len(stems)-1]
+				real, _ := paths.Get(manifestDir[stem])
+				found.Set(appKey{g.group, f.arch, stem}, real)
+				continue
+			}
 			for _, item := range []struct {
 				file    string
 				strings bool
@@ -614,6 +679,13 @@ func appComponents(paths *omap.Map[string, string], langDir string) *omap.Map[ap
 		}
 	}
 	return found
+}
+
+// isCommand tells whether the file NAME, in lower case, is one of commandsGroup's or its strings.
+func isCommand(name string) bool {
+	name = strings.TrimSuffix(name, ".mui")
+	return slices.ContainsFunc(append([]string{"klist.exe", "pnputil.exe"}, commands...),
+		func(c string) bool { return pystr.Lower(c) == name })
 }
 
 // dropRunes is s[n:] in code points.
@@ -712,7 +784,11 @@ func selectFiles(paths *omap.Map[string, string], langDir, lang string) (*omap.M
 	for _, name := range []string{"winlogon.exe", "wininit.exe"} {
 		s.want("Windows/System32/"+langDir+"/"+name+".mui", "system32/"+langDir+"/"+name+".mui", false)
 	}
-	s.want("Windows/System32/locale.nls", "locale/locale.nls", false) // regional formats (internal/regional)
+	// The logon screen and its Ease of Access, for yesterdesk-dm (yesterdesk-shared/login/LOGIN-SCREEN.md)
+	s.want("Windows/System32/LogonUI.exe", "logon/LogonUI.exe", false)
+	s.want("Windows/System32/Utilman.exe", "logon/Utilman.exe", false)
+	s.want("Windows/System32/"+langDir+"/Utilman.exe.mui", "logon/"+langDir+"/Utilman.exe.mui", false)
+	s.want("Windows/System32/locale.nls", "locale/locale.nls", false)                     // regional formats (internal/regional)
 	s.want("Windows/System32/"+langDir+"/kernel32.dll.mui", "locale/messages.dll", false) // the system's messages
 	s.want("Windows/System32/"+langDir+"/netmsg.dll.mui", "locale/netmsg.dll", false)
 	s.want("Windows/System32/ntoskrnl.exe", "strings/ntoskrnl.exe", false) // for the stop screen
@@ -769,6 +845,9 @@ func selectFiles(paths *omap.Map[string, string], langDir, lang string) (*omap.M
 		case strings.HasPrefix(path, "windows/media/") && !strings.HasSuffix(path, "/"):
 			// The sounds of the sound schemes (Windows\Media and its schemes' folders)
 			s.wanted.Set(real, "media/"+dropRunes(real, len("Windows/Media/")))
+		case strings.HasPrefix(path, "windows/help/mui/") && strings.HasSuffix(path, ".chm"):
+			// The help of Windows's tools (Registry Editor, the consoles), which HTML Help opens
+			s.wanted.Set(real, helpFolder+dropRunes(real, len("Windows/Help/")))
 		}
 	}
 	// The SYSTEM hive, for the network components' keys (not kept)
@@ -779,10 +858,6 @@ func selectFiles(paths *omap.Map[string, string], langDir, lang string) (*omap.M
 	s.want("Windows/System32/config/SOFTWARE", "hive/SOFTWARE", true)
 	// Read for the device classes' icons only (`w4w win7`)
 	s.want("Windows/System32/setupapi.dll", "res/setupapi.dll", true)
-	// Read for Internet Options' name, description and icon in the Control
-	// Panel only (Wine's inetcpl.cpl opens; `w4w win7`)
-	s.want("Windows/System32/inetcpl.cpl", "res/inetcpl.cpl", true)
-	s.want("Windows/System32/"+langDir+"/inetcpl.cpl.mui", "res/"+langDir+"/inetcpl.cpl.mui", false)
 	// Read for the security zones' names and descriptions only (media.json;
 	// Wine's urlmon has English ones, which Internet Options lists)
 	s.want("Windows/System32/"+langDir+"/urlmon.dll.mui", "strings/urlmon.dll.mui", false)
@@ -857,7 +932,8 @@ func selectFiles(paths *omap.Map[string, string], langDir, lang string) (*omap.M
 		prefix := "windows/winsxs/" + key.stem + "/"
 		for path, real := range paths.All() {
 			// shortcuts: the manifest only (the items' names are shell32's strings)
-			if strings.HasPrefix(path, prefix) && !strings.HasSuffix(path, appSkip) && key.group != shortcutsGroup {
+			if strings.HasPrefix(path, prefix) && !strings.HasSuffix(path, appSkip) && key.group != shortcutsGroup &&
+				(key.group != commandsGroup || isCommand(pypath.Name(path))) {
 				s.wanted.Set(real, "apps/"+key.group+"/"+key.arch+"/"+key.stem+"/"+pypath.Name(real))
 			}
 		}
@@ -1008,7 +1084,7 @@ func writeUTF16(path, text string) { extract.Must(textenc.WriteUTF16(path, text)
 // ("@file,-id"): its 'name' and 'text' are their strings in the media's
 // language, from the .mui files extracted (MUIS: more of them, by name), as
 // the prefix has no such files for some (gameux.dll).
-func writeApps(output string, found []appManifest, icons map[string][]int, muis *omap.Map[string, string]) {
+func writeApps(output string, found []appManifest, icons map[string][]int, muis *omap.Map[string, string], zones string) {
 	for _, path := range append(glob(output, []string{"system32", "*", "*.mui"}),
 		glob(output, []string{"apps", "*", "amd64", "*", "*.mui"})...) {
 		muis.SetDefault(pystr.Lower(filepath.Base(path)), path)
@@ -1117,8 +1193,21 @@ func writeApps(output string, found []appManifest, icons map[string][]int, muis 
 				item.Set("text", resourceString(values["description"]))
 				shortcuts = append(shortcuts, item)
 			}
+			if group == commandsGroup {
+				text, err := os.ReadFile(c.path)
+				extract.Must(err)
+				if !strings.Contains(string(text), netshKey) {
+					continue
+				}
+			}
 			if group != shortcutsGroup {
 				views[c.arch] = append(views[c.arch], c.path)
+			}
+		}
+		if group == "internet" {
+			for _, path := range glob(filepath.Join(output, helpFolder), []string{"mui", "*", "*"}) {
+				name := strings.TrimPrefix(path, filepath.Join(output, helpFolder)+"/")
+				files = append(files, pyjson.NewObject("source", helpFolder+name, "target", `C:\windows\Help\`+strings.ReplaceAll(name, "/", `\`)))
 			}
 		}
 		extract.WriteText(filepath.Join(output, "apps", group+".json"),
@@ -1134,6 +1223,9 @@ func writeApps(output string, found []appManifest, icons map[string][]int, muis 
 			text, missing, err := manifests.Convert(views[view.arch], icons, runtime)
 			extract.Must(err)
 			text = extendedViewRe.ReplaceAllString(text, "")
+			if group == "internet" {
+				text += zones
+			}
 			writeUTF16(filepath.Join(output, "registry-apps-"+group+view.suffix+".reg"), text)
 			for _, item := range missing {
 				fmt.Fprintf(os.Stderr, "Registry entry left out (%s, %s): %s\n", group, view.arch, item)
@@ -1256,6 +1348,21 @@ func cursorsRegistry(path string) string {
 	lines := []string{"Windows Registry Editor Version 5.00", ""}
 	key := `Microsoft\Windows\CurrentVersion\Control Panel\Cursors`
 	hive.Export(software, key, `HKEY_LOCAL_MACHINE\Software\`+key, &lines, nil, nil, true, nil)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// zonesRegistry is the .reg text of the security zones' settings, from the software hive at PATH:
+// Windows makes them with urlmon.dll, for each user too, and Internet Options calls Wine's "Custom".
+// Their names are `w4w win7`'s (zoneNames).
+func zonesRegistry(path string) string {
+	software := openHive(path)
+	lines := []string{""}
+	for _, zone := range []string{"0", "1", "2", "3", "4"} {
+		key := `Microsoft\Windows\CurrentVersion\Internet Settings\Zones\` + zone
+		for _, root := range []string{`HKEY_LOCAL_MACHINE\Software\`, `HKEY_CURRENT_USER\Software\`} {
+			hive.Export(software, key, root+key, &lines, nil, map[string]bool{"displayname": true, "description": true}, false, nil)
+		}
+	}
 	return strings.Join(lines, "\n") + "\n"
 }
 
@@ -1475,7 +1582,7 @@ func run(iso, output string) {
 	}
 	writeUTF16(filepath.Join(output, "registry-sounds.reg"), soundsRegistry(userHive))
 	writeUTF16(filepath.Join(output, "registry-cursors.reg"), cursorsRegistry(softwareHive))
-	writeApps(output, appManifests, icons, muis)
+	writeApps(output, appManifests, icons, muis, zonesRegistry(softwareHive))
 	extract.WriteText(filepath.Join(output, "fonts.json"),
 		pyjson.DumpsOpts(fontNames(manifestPaths["fonts"], filepath.Join(output, "fonts")), pyjson.Options{Indent: 2, Unicode: true})+"\n")
 	extract.WriteText(filepath.Join(output, "manifest.json"), extract.Manifest(manifest))

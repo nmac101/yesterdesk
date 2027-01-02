@@ -219,6 +219,9 @@ func (p Prefix) Use(shell, template string) error {
 			return err
 		}
 	}
+	if err := p.restore(shell, template, registries["system.reg"]); err != nil {
+		return err
+	}
 	moves, links := layout(registries["system.reg"], registries["user.reg"])
 	manifest, err := Scan(template, last, moves, linuxApps(template, registries["system.reg"]))
 	if err != nil {
@@ -233,6 +236,7 @@ func (p Prefix) Use(shell, template string) error {
 		}
 	}
 	programVersion(registries["user.reg"], manifest)
+	productName(registries["system.reg"], shell)
 	if err := p.change(active, shell, template, registries, last, manifest); err != nil {
 		return err
 	}
@@ -240,6 +244,44 @@ func (p Prefix) Use(shell, template string) error {
 		return err
 	}
 	return p.record(template)
+}
+
+// restore gives the template's registry SYSTEM the shell's values again that an update of Wine
+// wrote over, with those of the template as it was last applied. A value that the
+// shell's stage wrote after the update is not Wine's any more, and stays.
+func (p Prefix) restore(shell, template string, system *Registry) error {
+	file := filepath.Join(template, shellprefix.WineWrote)
+	wrote, err := ReadRegistry(file)
+	if err != nil || len(wrote.Keys) == 0 {
+		return err
+	}
+	good, err := ReadRegistry(p.layer(shell, "system.reg"))
+	if err != nil {
+		return err
+	}
+	changed := false
+	for path, key := range wrote.Keys {
+		if !strings.HasPrefix(path, `software\\`) || strings.HasPrefix(path, `software\\wine\\`) {
+			continue // Wine's services and devices, and its own settings
+		}
+		for name, wines := range key.Values {
+			now, ok := system.get(path, name)
+			if was, had := good.get(path, name); ok && had && now.Data == wines.Data && was.Data != now.Data {
+				system.set(path, name, was, key)
+				changed = true
+			}
+		}
+	}
+	if changed {
+		target := filepath.Join(template, "system.reg")
+		if err := writeSynced(target+".yesterdesk-nt", system.Bytes()); err != nil {
+			return err
+		}
+		if err := os.Rename(target+".yesterdesk-nt", target); err != nil {
+			return err
+		}
+	}
+	return os.Remove(file)
 }
 
 // record gives the prefix the template's record of Wine's update.

@@ -40,12 +40,17 @@ The default app icons and message box icons become XP's. The file is placed at `
 
 These are the base that makes things run on Linux.
 
-### mshtml: XP's (Internet Explorer 6) in iexplore.exe, wmplayer.exe, rundll32.exe and XP's explorer; disabled elsewhere
+### mshtml: Microsoft's in the programs that need it; disabled elsewhere
 
 - Gecko is not used.
 - mshtml is disabled through the registry, not through an environment variable, because an environment variable overrides the per-program settings.
-- In rundll32.exe and XP's explorer, urlmon, wininet and mlang remain Wine's (IE's versions are not on the search path, and IE's urlmon lacks things that Wine's DLLs call).
+- In an XP session it is Internet Explorer 6's, in iexplore.exe, wmplayer.exe, XP's explorer and the programs of `IEHosts` (`w4w/internal/xpprefix`): hh.exe, mshta.exe, rundll32.exe and XP's accessories that open HTML Help in their own process.
+- In a Windows 7 session it is Internet Explorer 8's, in the programs of `appDefaults` (`w4w/internal/win7/parts.go`).
+- The programs of `IEHosts` use XP's urlmon, wininet, mlang, itss and msxml3 too. A mix fails: XP's itss crashed with Wine's urlmon, and Wine's msxml3 calls functions that XP's urlmon lacks.
+- XP's engine is therefore in the system directory as well. The registry keeps Wine's urlmon, wininet, mlang and itss for every other program.
+- In XP's explorer, urlmon, wininet and mlang remain Wine's (IE's urlmon lacks things that Wine's DLLs call).
 - XP wizards (Add Network Place, photo printing) use this mshtml.
+- Programs that the user installs have no HTML engine, so their `.chm` help opens without its pages when they show it in their own process.
 
 ### mscoree: Wine (disabled only while a prefix is created or updated)
 
@@ -108,7 +113,7 @@ The same Wine, bridge and supervisor as for the XP shell can also run other Wind
 ## Login screen
 
 - The greeter is our own (C, cairo, Pango, GDK-Pixbuf). It does not run XP's logonui.exe or msgina.dll and only reads their resources (images and strings). The reason is to avoid running Microsoft code where passwords are handled.
-  - The exception is Yesterdesk's own login screen, which runs XP's real LogonUI.exe ([LOGIN-SCREEN.md](../../yesterdesk-shared/login/LOGIN-SCREEN.md)). It runs as a user without rights, in a Wine folder that only root can change.
+  - The exception is Yesterdesk's own login screen, which runs the real LogonUI.exe of XP and of Windows 7 ([LOGIN-SCREEN.md](../../yesterdesk-shared/login/LOGIN-SCREEN.md)). It runs as a user without rights, in a Wine folder that only root can change.
 - Text is drawn imitating GDI's placement, and the layout matches numbers measured on real XP screens.
 
 ## DPI

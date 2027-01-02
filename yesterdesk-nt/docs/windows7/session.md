@@ -59,7 +59,7 @@ The Windows key, Ctrl+Esc (also from Linux windows), Win+R, Win+E and Alt+Tab wo
   - The second use of "Show desktop" restores the windows, and the last used window returns to the front (Wine `win32u-external-other-process-placement`).
   - The folder selection dialog has "フォルダー:" (Folder:) and "フォルダーの選択" (Select Folder), as on a real machine. It expands typed text such as `%APPDATA%` and accepts the typed folder (Wine `comdlg32-item-dialog-windows-browser`, `comdlg32-external-win7-item-dialog`).
 - Pinning: right-clicking a taskbar button and choosing "タスク バーにこのプログラムを表示する" (Pin this program to taskbar) keeps both Windows and Linux applications on the taskbar, and the user can start them from there (they remain after logoff).
-  - The default pin is Explorer (a real machine's Internet Explorer and Windows Media Player are not in the prefix, so the project does not pin them).
+  - The default pin is Explorer (a real machine also pins Internet Explorer and Windows Media Player. Here Internet Explorer is in the Start menu only, because web links open in the Linux browser).
   - A real machine adds the default pins at the first logon. Therefore `w4w win7 stage` puts `C:\w7\taskbar-pin.exe` (`session/taskbar-pin.c`; it runs the "タスク バーに表示する" (Pin to Taskbar) verb `taskbarpin`) into RunOnce only 1 time, and the pin is added at the next logon.
   - The pinned Explorer opens the Libraries window, and that window groups into the pinned button.
   - "Explorer" under "Accessories" in the Start menu also exists, as on a real machine (`apps/shortcuts.json`). Both open the shell (`C:\w7\w7-explorer.exe`).

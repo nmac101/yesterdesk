@@ -457,6 +457,17 @@ HDMI-1 connected 1280x800+0+0 (normal left inverted right x axis y axis) 520mm x
             'gateway=192.168.50.2/50', 'dns=1.1.1.1', 'dns=8.8.8.8', 'dns-auto=0', 'search=example.com', 'metric=-1',
             'device=dummy0', 'active=1'])
 
+    def test_ipv4_get_lease(self):
+        """What DHCP gave, which Windows XP's ipconfig shows."""
+        (self.dir / 'profile').write_text('auto\n\n\n\nno\n\n-1\n\ndummy0\nactivated\n'
+                                          'dhcp_lease_time = 3600 | dhcp_server_identifier = 192.168.50.1 | domain_name = lan | '
+                                          'domain_name_servers = 192.168.50.1 8.8.8.8 | expiry = 1798913503 | host_name = pc\n')
+        done = self.run_settings('ipv4-get', UUID)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-5:], [
+            'dhcp-lease=3600', 'dhcp-server=192.168.50.1', 'dhcp-domain=lan', 'dhcp-dns=192.168.50.1 8.8.8.8',
+            'dhcp-expiry=1798913503'])
+
     def test_ipv4_set(self):
         # ipv4-set reads the routes, the state and the device.
         (self.dir / 'profile').write_text('0.0.0.0/0 192.168.50.2 50, 10.9.0.0/16 192.168.50.3\nactivated\ndummy0\n')
@@ -507,7 +518,7 @@ case "$*" in *enp1s0*) echo ID_VENDOR_FROM_DATABASE=Intel Corporation; echo ID_M
         (self.dir / 'nmcli').write_text(f"""#!/bin/sh
 case "$*" in
 *"-f UUID,DEVICE connection show") echo {UUID}:enp1s0; echo 11111111-2222-3333-4444-555555555555: ;;
-*"-g connection.uuid,connection.interface-name,ipv4.method,"*",GENERAL.STATE connection show uuid {UUID} uuid 1111"*)
+*"-g connection.uuid,connection.interface-name,ipv4.method,"*",GENERAL.STATE,DHCP4.OPTION connection show uuid {UUID} uuid 1111"*)
     printf '{UUID}\\n\\n'; cat "$(dirname "$0")/profile"
     printf '\\n11111111-2222-3333-4444-555555555555\\nwlan0\\nauto\\n\\n\\n\\nno\\n\\n-1\\n\\nwlan0\\n' ;;
 esac

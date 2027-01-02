@@ -1061,13 +1061,15 @@ static void start_windows_update(void)
 }
 
 /* Once the shell is up: the network drives to be reconnected at logon, as
- * Windows 2000 restores them (the XP shell's xptray.exe does it there). */
+ * Windows 2000 and 7 restore them (the XP shell's xptray.exe does it there). */
 static void reconnect_drives(void)
 {
-    char *provider = path(S.prefix, "drive_c/win2k/bin/linuxnp.dll", NULL);
-    if (S.win2k && is_file(provider)) {
-        char **command = strv_new(S.wine, "C:\\windows\\syswow64\\rundll32.exe",
-                                  "C:\\win2k\\bin\\linuxnp.dll,ReconnectRunDll", NULL);
+    char *provider = path(S.prefix, S.win7 ? "drive_c/w7/bin/linuxnp.dll" : "drive_c/win2k/bin/linuxnp.dll", NULL);
+    if ((S.win2k || S.win7) && is_file(provider)) {
+        char **command = strv_new(S.wine, S.win7 ? "C:\\windows\\system32\\rundll32.exe"
+                                                 : "C:\\windows\\syswow64\\rundll32.exe",
+                                  S.win7 ? "C:\\w7\\bin\\linuxnp.dll,ReconnectRunDll"
+                                         : "C:\\win2k\\bin\\linuxnp.dll,ReconnectRunDll", NULL);
         spawn(command, "reconnect");
         g_strfreev(command);
     }
@@ -1102,10 +1104,10 @@ static void start_autorun(void)
 }
 
 /* Once the shell is up: network drives (linuxnp.dll) whose computer does not
- * answer are disconnected until it does. The XP and Windows 2000 shells. */
+ * answer are disconnected until it does. Not the ReactOS shell. */
 static void start_drive_watch(void)
 {
-    if (S.drive_watch || (!S.xp && !S.win2k))
+    if (S.drive_watch || (!S.xp && !S.win2k && !S.win7))
         return;
     char *watch = bridge("netdrive-watch");
     if (!is_executable(watch)) {
@@ -1120,11 +1122,10 @@ static void start_drive_watch(void)
 }
 
 /* Once the shell is up: Samba, if folders are shared (linuxshare.dll,
- * session/smb-share.c). It runs on after the session, as XP's and Windows
- * 2000's shares do. */
+ * session/smb-share.c). It runs on after the session, as Windows' shares do. */
 static void start_shares(void)
 {
-    if (S.shares || (!S.xp && !S.win2k))
+    if (S.shares || (!S.xp && !S.win2k && !S.win7))
         return;
     char *share = bridge("smb-share");
     char **command = strv_new(share, "--start", NULL);

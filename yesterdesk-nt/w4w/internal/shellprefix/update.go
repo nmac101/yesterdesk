@@ -1,10 +1,14 @@
 package shellprefix
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	"yesterdesk-nt/w4w/internal/winerun"
 )
 
 // Updating is what .update-timestamp has while UpdateWine works. Wine reads
@@ -80,16 +84,17 @@ func HoldWineUpdate(prefix, wine string) error {
 // `wineboot --init` can load Wine's DLLs before they are in the prefix. It
 // is the update there, and `wineboot` without -u follows it.
 func UpdateWine(prefix, wine string, run func(args ...string) error) error {
+	dropWineTools(prefix)
 	if !IsFile(filepath.Join(prefix, "system.reg")) {
 		return run("wineboot")
 	}
-	time, ok := infTime(wine)
+	stamp, ok := infTime(wine)
 	if !ok {
 		// A Wine without an installed wine.inf (a build tree): its own record.
 		return run("wineboot", "-u")
 	}
 	file := filepath.Join(prefix, ".update-timestamp")
-	after := time + "\n"
+	after := stamp + "\n"
 	if old, err := os.ReadFile(file); err == nil && strings.HasPrefix(string(old), "disable") &&
 		strings.TrimSpace(string(old)) != Updating {
 		after = string(old) // the user's own "disable" stays
@@ -97,7 +102,14 @@ func UpdateWine(prefix, wine string, run func(args ...string) error) error {
 	if err := os.WriteFile(file, []byte(Updating+"\n"), 0o666); err != nil {
 		return err
 	}
-	if err := run("wineboot", "-u"); err != nil {
+	stopServer(prefix, wine)
+	before, _ := os.ReadFile(filepath.Join(prefix, "system.reg"))
+	err := run("wineboot", "-u")
+	stopServer(prefix, wine)
+	if err := noteWrites(prefix, before); err != nil {
+		return err
+	}
+	if err != nil {
 		return err
 	}
 	temp := file + ".tmp"
@@ -105,6 +117,107 @@ func UpdateWine(prefix, wine string, run func(args ...string) error) error {
 		return err
 	}
 	return os.Rename(temp, file)
+}
+
+// WineWrote is the file of a template with the registry values that Wine's updates wrote,
+// for shared.restore: a Wine update writes Wine's registrations over those of the shell.
+const WineWrote = ".yesterdesk-nt/wine-wrote.reg"
+
+// stopServer ends the wineserver of PREFIX, which writes the registry files.
+func stopServer(prefix, wine string) {
+	if found, ok := Which(wine); ok {
+		wine = found
+	}
+	server := filepath.Join(filepath.Dir(wine), "wineserver")
+	for _, flag := range []string{"-k", "-w"} {
+		winerun.Run(winerun.Opts{Env: winerun.Env(nil, "WINEPREFIX="+prefix), Timeout: 15 * time.Second, Quiet: true}, server, flag)
+	}
+}
+
+// noteWrites appends to WineWrote what system.reg has now and BEFORE had not.
+func noteWrites(prefix string, before []byte) error {
+	after, err := os.ReadFile(filepath.Join(prefix, "system.reg"))
+	if err != nil {
+		return err
+	}
+	// The values as "[key]\nname=data", with the further lines of long ones.
+	values := func(data []byte, each func(key, value string)) {
+		var key, value string
+		for _, line := range append(strings.Split(string(data), "\n"), "[") {
+			if value != "" && strings.HasPrefix(line, " ") {
+				value += "\n" + line
+				continue
+			}
+			if value != "" {
+				each(key, value)
+				value = ""
+			}
+			if strings.HasPrefix(line, "[") {
+				key = line
+			} else if strings.HasPrefix(line, `"`) || strings.HasPrefix(line, "@") {
+				value = line
+			}
+		}
+	}
+	// A key's line ends with the time of its last change.
+	name := func(key string) string { return strings.ToLower(key[:strings.LastIndexByte(key, ']')+1]) }
+	had := map[string]bool{}
+	values(before, func(key, value string) { had[name(key)+value] = true })
+	var out strings.Builder
+	last := ""
+	values(after, func(key, value string) {
+		if had[name(key)+value] {
+			return
+		}
+		if key != last {
+			out.WriteString("\n" + key + "\n")
+			last = key
+		}
+		out.WriteString(value + "\n")
+	})
+	path := filepath.Join(prefix, WineWrote)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(out.String())
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	return err
+}
+
+// wineTools are Wine's own tools, which no Windows has: wine/build.sh leaves them out.
+var wineTools = []string{"cabarc", "clock", "eject", "icinfo", "msidb", "oleview", "uninstaller", "view",
+	"winecfg", "wineconsole", "winefile", "winemine", "winemsibuilder"}
+
+// laterTools are Wine's commands that only a later or earlier Windows has, by the shell's private folder.
+// winepath and winedbg stay: Wine and scripts on the Linux side use them.
+var laterTools = map[string][]string{
+	"xp": {"certutil", "dism", "icacls", "klist", "pnputil", "robocopy", "setx", "timeout", "wevtutil", "where", "whoami", "wusa"},
+	"w7": {"progman"},
+}
+
+// dropWineTools removes the copies of wineTools and laterTools that Wine put in PREFIX, and no file of another maker.
+func dropWineTools(prefix string) {
+	tools := wineTools
+	for folder, more := range laterTools {
+		if Exists(filepath.Join(prefix, "drive_c", folder)) {
+			tools = append(tools[:len(tools):len(tools)], more...)
+		}
+	}
+	for _, folder := range []string{"system32", "syswow64"} {
+		for _, name := range tools {
+			path := filepath.Join(prefix, "drive_c/windows", folder, name+".exe")
+			if data, err := os.ReadFile(path); err == nil && (bytes.Contains(data[:min(len(data), 1024)], []byte("Wine builtin DLL")) ||
+				bytes.Contains(data[:min(len(data), 1024)], []byte("Wine placeholder DLL"))) {
+				os.Remove(path)
+			}
+		}
+	}
 }
 
 // UpdateWine is UpdateWine for the prefix; C is for the wineboot it runs.

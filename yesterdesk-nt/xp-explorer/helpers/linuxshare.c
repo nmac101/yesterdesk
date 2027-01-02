@@ -50,6 +50,7 @@ struct share
     WCHAR name[SHARE_CHARS];
     WCHAR comment[COMMENT_CHARS];
     WCHAR path[MAX_PATH];  /* as Windows names it */
+    DWORD type;            /* STYPE_ */
     BOOL writable;
 };
 
@@ -139,16 +140,22 @@ static BOOL read_share(const WCHAR *name, struct share *share)
     return unix_path[0] && windows_path(name, unix_path, share->path);
 }
 
-/* All shares, in a list to be freed with HeapFree; none where Samba is not set
- * up for them. */
+/* All shares, in a list to be freed with HeapFree: first IPC$, which every
+ * server has, Samba too. Windows 7's ntshrui.dll takes an empty list for a
+ * server that cannot share, and hides "Share with". Where Samba is not set up
+ * for usershares it is the only one. */
 static struct share *read_shares(DWORD *count)
 {
-    struct share *shares = HeapAlloc(GetProcessHeap(), 0, MAX_SHARES * sizeof(*shares));
+    struct share *shares = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, MAX_SHARES * sizeof(*shares));
     WIN32_FIND_DATAW data;
     HANDLE find;
 
     *count = 0;
     if (!shares) return NULL;
+    wcscpy(shares->name, L"IPC$");
+    wcscpy(shares->comment, L"Remote IPC");
+    shares->type = STYPE_IPC | STYPE_SPECIAL;
+    *count = 1;
     find = FindFirstFileW(USERSHARES L"\\*", &data);
     if (find == INVALID_HANDLE_VALUE) return shares;
     do
@@ -229,6 +236,22 @@ static BOOL lets_write(PSECURITY_DESCRIPTOR descriptor)
 
 /* ---- Lists -------------------------------------------------------------- */
 
+/* Not in MinGW's lmshare.h. */
+typedef struct
+{
+    WCHAR *shi503_netname;
+    DWORD shi503_type;
+    WCHAR *shi503_remark;
+    DWORD shi503_permissions;
+    DWORD shi503_max_uses;
+    DWORD shi503_current_uses;
+    WCHAR *shi503_path;
+    WCHAR *shi503_passwd;
+    WCHAR *shi503_servername;
+    DWORD shi503_reserved;
+    PSECURITY_DESCRIPTOR shi503_security_descriptor;
+} SHARE_INFO_503;
+
 static size_t level_size(DWORD level)
 {
     switch (level)
@@ -238,13 +261,14 @@ static size_t level_size(DWORD level)
     case 2: return sizeof(SHARE_INFO_2);
     case 501: return sizeof(SHARE_INFO_501);
     case 502: return sizeof(SHARE_INFO_502);
+    case 503: return sizeof(SHARE_INFO_503);
     case 1005: return sizeof(SHARE_INFO_1005);
     default: return 0;
     }
 }
 
 /* The room the strings and the descriptor of one share take at most. */
-#define EXTRA_BYTES ((SHARE_CHARS + COMMENT_CHARS + MAX_PATH) * sizeof(WCHAR) + SD_BYTES + 8)
+#define EXTRA_BYTES ((SHARE_CHARS + COMMENT_CHARS + MAX_PATH + 2) * sizeof(WCHAR) + SD_BYTES + 8)
 
 static WCHAR *append(BYTE **end, const WCHAR *string)
 {
@@ -259,6 +283,8 @@ static WCHAR *append(BYTE **end, const WCHAR *string)
 static void fill(DWORD level, const struct share *share, void *slot, BYTE **end)
 {
     SHARE_INFO_502 *info = slot;  /* the levels' common beginning */
+    DWORD length;
+    BYTE *descriptor;
 
     if (level == 1005)
     {
@@ -267,25 +293,30 @@ static void fill(DWORD level, const struct share *share, void *slot, BYTE **end)
     }
     info->shi502_netname = append(end, share->name);
     if (level == 0) return;
-    info->shi502_type = STYPE_DISKTREE;
+    info->shi502_type = share->type;
     info->shi502_remark = append(end, share->comment);
     if (level == 501) ((SHARE_INFO_501 *)slot)->shi501_flags = 0;
-    if (level != 2 && level != 502) return;
+    if (level != 2 && level != 502 && level != 503) return;
     info->shi502_permissions = 0;
     info->shi502_max_uses = SHI_USES_UNLIMITED;
     info->shi502_current_uses = 0;
     info->shi502_path = append(end, share->path);
     info->shi502_passwd = NULL;
     if (level == 2) return;
-    info->shi502_reserved = 0;
     *end = (BYTE *)(((ULONG_PTR)*end + 7) & ~(ULONG_PTR)7);
-    info->shi502_security_descriptor = NULL;
-    if (make_descriptor(share->writable, *end))
+    descriptor = make_descriptor(share->writable, *end) ? *end : NULL;
+    length = descriptor ? GetSecurityDescriptorLength(descriptor) : 0;
+    *end += length;
+    if (level == 502)
     {
-        info->shi502_security_descriptor = *end;
-        info->shi502_reserved = GetSecurityDescriptorLength(*end);
-        *end += info->shi502_reserved;
+        info->shi502_reserved = length;
+        info->shi502_security_descriptor = descriptor;
+        return;
     }
+    /* 503 (Windows 7's ntshrui.dll) has the server's name before them: "*", any. */
+    ((SHARE_INFO_503 *)slot)->shi503_servername = append(end, L"*");
+    ((SHARE_INFO_503 *)slot)->shi503_reserved = length;
+    ((SHARE_INFO_503 *)slot)->shi503_security_descriptor = descriptor;
 }
 
 /* COUNT shares as structures of LEVEL, in one buffer of NetApiBufferAllocate. */
@@ -399,9 +430,10 @@ NET_API_STATUS WINAPI ShareProviderAdd(DWORD level, BYTE *buffer, DWORD *error)
 {
     SHARE_INFO_502 *info = (SHARE_INFO_502 *)buffer;  /* level 2 is its beginning */
     struct share share, other;
+    void *descriptor;
 
     if (error) *error = 0;
-    if (level != 2 && level != 502) return ERROR_INVALID_LEVEL;
+    if (level != 2 && level != 502 && level != 503) return ERROR_INVALID_LEVEL;
     if (!info || !info->shi502_netname || !info->shi502_netname[0] || !info->shi502_path)
         return ERROR_INVALID_PARAMETER;
     /* Folders only: no printers or pipes. */
@@ -410,7 +442,9 @@ NET_API_STATUS WINAPI ShareProviderAdd(DWORD level, BYTE *buffer, DWORD *error)
     if (!take(share.name, SHARE_CHARS, info->shi502_netname)) return ERROR_INVALID_NAME;
     if (!take(share.path, MAX_PATH, info->shi502_path) || !folder(share.path)) return NERR_UnknownDevDir;
     if (!take(share.comment, COMMENT_CHARS, info->shi502_remark)) return ERROR_INVALID_PARAMETER;
-    share.writable = level == 502 && lets_write(info->shi502_security_descriptor);
+    descriptor = level == 503 ? ((SHARE_INFO_503 *)buffer)->shi503_security_descriptor
+                              : level == 502 ? info->shi502_security_descriptor : NULL;
+    share.writable = level != 2 && lets_write(descriptor);
     if (!find_share(share.name, &other)) return NERR_DuplicateShare;
     return save_share(&share);
 }
@@ -422,19 +456,23 @@ NET_API_STATUS WINAPI ShareProviderSetInfo(const WCHAR *name, DWORD level, BYTE 
     NET_API_STATUS ret;
 
     if (error) *error = 0;
-    if (level != 2 && level != 502 && level != 1004 && level != 1005 && level != 1006 && level != 1501)
+    if (level != 2 && level != 502 && level != 503 && level != 1004 && level != 1005 && level != 1006 && level != 1501)
         return ERROR_INVALID_LEVEL;
     if (!buffer) return ERROR_INVALID_PARAMETER;
     if ((ret = find_share(name, &share))) return ret;
+    if (share.type) return ERROR_ACCESS_DENIED;
     switch (level)
     {
     case 2:
     case 502:
+    case 503:
         if (info->shi502_path && info->shi502_path[0] &&
             (!take(share.path, MAX_PATH, info->shi502_path) || !folder(share.path))) return NERR_UnknownDevDir;
         if (!take(share.comment, COMMENT_CHARS, info->shi502_remark)) return ERROR_INVALID_PARAMETER;
         if (level == 502 && info->shi502_security_descriptor)
             share.writable = lets_write(info->shi502_security_descriptor);
+        if (level == 503 && ((SHARE_INFO_503 *)buffer)->shi503_security_descriptor)
+            share.writable = lets_write(((SHARE_INFO_503 *)buffer)->shi503_security_descriptor);
         break;
     case 1004:
         if (!take(share.comment, COMMENT_CHARS, ((SHARE_INFO_1004 *)buffer)->shi1004_remark))
@@ -458,6 +496,7 @@ NET_API_STATUS WINAPI ShareProviderDel(const WCHAR *name, DWORD reserved)
 
     (void)reserved;
     if ((ret = find_share(name, &share))) return ret;
+    if (share.type) return ERROR_ACCESS_DENIED;
     request.length = sprintf(request.text, "op=delete\n");
     add_line(&request, "name", share.name);
     if ((ret = run_helper(module, L"smb-share", &request, NULL, 0))) return ret;

@@ -16,7 +16,7 @@ CONTAINERFILE = '''FROM debian:trixie
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
  systemd systemd-sysv libpam-systemd dbus dbus-user-session dbus-daemon xvfb xauth xdotool xterm lightdm procps python3 cabextract sudo imagemagick libglib2.0-bin \
  libgtk-3-0t64 libxss1 libxcursor1 libxi6 libxcomposite1 libxdamage1 libxtst6 libx11-xcb1 libxrandr2 libxfixes3 libpulse0 libasound2t64 libgl1 libgl1-mesa-dri \
- libsdl2-2.0-0 libudev1 libxkbcommon0 libvulkan1 zlib1g x11-common x11-xkb-utils x11-xserver-utils xkb-data
+ libsdl2-2.0-0 libudev1 libxkbcommon0 zlib1g x11-common x11-xkb-utils x11-xserver-utils xkb-data
 RUN useradd -m -s /bin/bash tester && echo 'tester:a pass "word"' | chpasswd && useradd -m -s /bin/bash second && echo second:two | chpasswd
 '''
 PASSWORD = 'a pass "word"'
@@ -298,7 +298,7 @@ def case_dock():
         screen('logonui.exe')  # Microsoft's, in Wine
         run('import', '-window', 'root', '/tmp/dock-xp.png')
         dock('Right', 'Right', 'Right', 'Return')  # Windows 98, XP, 7
-        screen('win7-greeter')
+        screen('LogonUI.exe')  # Microsoft's of Windows 7
         keys('super')
         time.sleep(1)
         run('import', '-window', 'root', '/tmp/dock-7.png')
@@ -320,7 +320,7 @@ def case_dock():
         keys('Return')
         assert session(who) == 'win7'
         leave(who)
-        screen('win7-greeter')  # the one that was used last
+        screen('LogonUI.exe')  # the one that was used last
         assert Path('/var/lib/yesterdesk-dm/system').read_text() == 'win7'
         for file in Path('/var/lib/yesterdesk-dm/screens').rglob('*'):
             assert not file.stat().st_uid and not file.stat().st_mode & 0o7, f'{file} can be read or changed by others'
@@ -466,6 +466,47 @@ def case_guest():
     window(WINDOWS)
 
 
+def case_win7():
+    """Microsoft's LogonUI.exe of Windows 7, its Ease of Access, and what comes when it has ended."""
+    def picture(name):
+        run('import', '-window', 'root', f'/tmp/win7-{name}.png')
+
+    Path('/usr/share/xsessions/yesterdesk-win7.desktop').write_text('[Desktop Entry]\nName=7\nExec=xterm -T win7\n')
+    Path('/var/lib/AccountsService/icons').mkdir(parents=True)
+    run('convert', '-size', '96x96', 'xc:#20c040', 'PNG24:/var/lib/AccountsService/icons/tester')
+    run('usermod', '-c', 'Tester Example,,,', 'tester')
+    Path('/var/lib/yesterdesk-dm').mkdir()
+    Path('/var/lib/yesterdesk-dm/system').write_text('win7')
+    began = time.monotonic()
+    begin()
+    wait('LogonUI', lambda: run('xdotool', 'search', '--onlyvisible', '--name', '^Windows Logon$'))
+    print(f'the desktop of 7 is there after {time.monotonic() - began:.1f} s')
+    time.sleep(3)
+    picture('users')
+    run('xdotool', 'mousemove', '53', '720', 'click', '1')
+    window('Ease of Access')
+    time.sleep(1)
+    picture('ease')
+    keys('Escape')
+    wait('end of Utilman.exe', lambda: not run('pgrep', '-i', '-f', 'utilman.exe'))
+    run('xdotool', 'mousemove', '602', '453', 'click', '1')  # the second in the order of the names
+    time.sleep(1)
+    run('xdotool', 'type', '--delay', '60', 'wrong')
+    keys('Return')
+    time.sleep(4)
+    picture('wrong')
+    outside()
+    keys('Return')
+    time.sleep(1)
+    password(PASSWORD)
+    assert 'win7' in Path(f'/proc/{inside("tester")}/cmdline').read_text()
+    assert PASSWORD not in log() and 'wrong' not in log()
+    leave('tester')
+    screen('LogonUI.exe')
+    run('pkill', '-KILL', '-u', 'yesterdesk-dm', '-f', 'LogonUI.exe')  # a crash: the drawn one comes
+    screen('win7-greeter')
+
+
 # --- Outside ---
 def container(case, folder, packages):
     name = f'yesterdesk-login-{case}-{os.getpid()}'
@@ -476,12 +517,12 @@ def container(case, folder, packages):
             if run('podman', 'exec', name, 'systemctl', 'is-system-running') in ('running', 'degraded'):
                 break
             time.sleep(.3)
-        result = subprocess.run(['podman', 'exec', name, 'sh', '-c', f'''dpkg -i --force-depends {' '.join(f'/packages/{package.name}' for package in packages if case in ('dock', 'xp') or '-nt_' not in package.name)} >/tmp/dpkg 2>&1 || {{ cat /tmp/dpkg; exit 1; }}
+        result = subprocess.run(['podman', 'exec', name, 'sh', '-c', f'''dpkg -i --force-depends {' '.join(f'/packages/{package.name}' for package in packages if case in ('dock', 'xp', 'win7') or '-nt_' not in package.name)} >/tmp/dpkg 2>&1 || {{ cat /tmp/dpkg; exit 1; }}
             mkdir /home/tester/.yesterdesk && mount -t tmpfs windows /home/tester/.yesterdesk && cp -r /windows/Windows98 /windows/Windows98.registry /home/tester/.yesterdesk/ && chown -R tester: /home/tester/.yesterdesk
-            case {case} in dock|xp) false;; esac || [ ! -d /windows/nt ] || {{ cp -rL /windows/nt/. /home/tester/; chown -R tester: /home/tester; }}
+            case {case} in dock|xp|win7) false;; esac || [ ! -d /windows/nt ] || {{ cp -rL /windows/nt/. /home/tester/; chown -R tester: /home/tester; }}
             timeout 150 python3 /work/yesterdesk-shared/login/test_login_screen.py --inside {case}
             code=$?; [ $code = 0 ] || DISPLAY=:0 XAUTHORITY=/run/yesterdesk-dm/server import -window root /tmp/failed.png; exit $code'''], capture_output=True, text=True)
-        for picture in {'guest': ('guest',), 'dock': ('dock-98', 'dock-xp', 'dock-7', 'dock-7b', 'dock-setup'), 'empty': ('empty',), 'xp': ('xp-off', 'xp-user', 'xp-wrong')}.get(case, ()):
+        for picture in {'guest': ('guest',), 'dock': ('dock-98', 'dock-xp', 'dock-7', 'dock-7b', 'dock-setup'), 'empty': ('empty',), 'xp': ('xp-off', 'xp-user', 'xp-wrong'), 'win7': ('win7-users', 'win7-ease', 'win7-wrong')}.get(case, ()):
             run('podman', 'cp', f'{name}:/tmp/{picture}.png', str(ROOT / f'build/{picture}.png'))  # to look at
         if result.returncode:
             run('podman', 'cp', f'{name}:/tmp/failed.png', str(ROOT / f'build/login-{case}.png'))

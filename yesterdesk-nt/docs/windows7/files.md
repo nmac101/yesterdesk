@@ -83,6 +83,8 @@ Placement: the project puts these in `system32`, the same as `devices` (`.local/
 - `Cursors\*.cur`, `*.ani`, `user32.dll`: the Windows 7 cursors. The project makes the Aero scheme into the X cursor theme `yesterdesk-nt-win7` (the I-beam and crosshair are those of user32.dll). It puts the files of all the schemes in the prefix's `Windows\Cursors`, and turns the scheme list (`Control Panel\Cursors` in the SOFTWARE hive) into `registry-cursors.reg`.
 - `Bubbles.scr`, `Mystify.scr`, `PhotoScreensaver.scr`, `Ribbons.scr`, `scrnsave.scr`, `ssText3d.scr`: the screen savers that Screen Saver Settings lists and the session starts (the project puts them in `system32`, the same as `settings`).
 - `Branding\Basebrd\basebrd.dll`: the edition name on the logon screen.
+- `wer.dll`, `werui.dll` and their MUI files: the "has stopped working" window of a program that crashed (`session/crash-report.c`).
+- `LogonUI.exe`, `Utilman.exe` and its MUI: the logon screen and its Ease of Access in Yesterdesk's own login screen, in `assets-win7/logon`.
 
 ### 32-bit DLLs, data files and fonts
 
@@ -128,7 +130,14 @@ Files:
   - "Resource Monitor" opens nothing, because the project does not include the program it would open.
 - "About Windows" `winver.exe` (64-bit).
 - Notepad `notepad.exe` and Registry Editor `regedit.exe` with its `clb.dll` and `ulib.dll` (64-bit and 32-bit).
-  - `w4w win7` and the session import registry files with this Registry Editor (`regedit /s`).
+  - `w4w` and the session import registry files with Wine's `regedit`, which they start by its path in Wine's own folder (`winerun.ownProgram`).
+- DirectX Diagnostic Tool `dxdiag.exe` with `dxdiagn.dll`, System Information `msinfo32.exe`, Game Controllers `joy.cpl`, Windows Installer `msiexec.exe`, `regsvr32.exe`, `wscript.exe` and `write.exe` (64-bit and 32-bit).
+  - The installation itself is done by Wine's `msi.dll`. Its helper program is `winemsiexec.exe` (Wine patch `msi-own-helper-program`).
+- The programs of the Command Prompt, in place of Wine's (`commandsGroup` in `internal/extractwin7`; 64-bit and 32-bit, `klist.exe` and `PnPutil.exe` only 64-bit): `arp`, `attrib`, `cacls`, `icacls`, `certutil`, `chcp`, `cscript`, `expand`, `extrac32`, `fc`, `find`, `findstr`, `fsutil`, `hostname`, `ipconfig`, `klist`, `lodctr`, `unlodctr`, `makecab`, `mode`, `more`, `net`, `net1`, `netsh`, `netstat`, `ping`, `PnPutil`, `reg`, `regini`, `Robocopy`, `runas`, `sc`, `schtasks`, `sdbinst`, `SecEdit`, `setx`, `shutdown`, `sort`, `subst`, `systeminfo`, `taskkill`, `tasklist`, `timeout`, `tree`, `where`, `whoami` and `xcopy`, with the libraries that Wine lacks (`ulib.dll`, `ifsutil.dll`, `netmsg.dll` and others).
+  - `net1`, `netsh` and `systeminfo` see Windows 7's version. `netsh` has the contexts `interface`, `dnsclient` and `winhttp`.
+  - `klist` starts, but lists nothing: this Wine has no Kerberos.
+  - `dism.exe`, `wusa.exe` and `wevtutil.exe` stay Wine's: Microsoft's need Windows servicing and the channels of the event log, and installers call them.
+- `C:\windows\explorer.exe` is a copy of the Windows 7 file, for its icon and properties. What runs under that name is Wine's (`explorer.exe=builtin`), which starts the shell's.
 - Magnifier `Magnify.exe` (in the "Ease of Access" folder).
   - Wine's magnification.dll (Wine `dlls-win7-magnifier`) does the drawing. The project does not use the Windows 7 Magnification.dll, because it draws with win32k calls that Wine's user32 does not have.
   - Magnifier is shown the Windows 7 version, so there is no desktop composition. As in Windows 7 Basic and Classic, Magnifier docks at the top of the screen. Full screen and lens modes cannot be used.
@@ -159,6 +168,13 @@ User-defined characters and MIDI:
 - The project adds the same registrations for user-defined characters (`EUDCCodeRange` and `HKCU\EUDC`) as XP and Windows 2000 have. Drawn characters also appear in the text of other programs (Wine `comctl32-treeview-width-after-custom-draw`, `win32u-drawcaptiontemp-pushed-dither`).
 - `gm.dls` is the instrument set of the MIDI software synthesizer (`swsynth.dll`, 64-bit and 32-bit; Wine's `setupapi-win7-network-components` reads it from Drivers32).
 - Windows 7's own DLLs get the Common Controls 6 of Windows 7 (`C:\w7\comctl32.dll`) through Wine's `ntdll-external-win7-comctl32`. Programs themselves keep Wine's.
+
+### Internet Explorer
+
+- Internet Explorer 8 and what uses its engine, in 64-bit and 32-bit (`internet` in `internal/extractwin7`): `iexplore.exe`, `hh.exe`, `mshta.exe`, `inetcpl.cpl`, `hhctrl.ocx`, `itss.dll`, `itircl.dll`, `mshtml.dll`, `ieframe.dll`, `iertutil.dll`, `urlmon.dll`, `wininet.dll`, `jscript.dll`, `vbscript.dll` and the DLLs they load.
+- Their English texts, registry and Start menu items come from the component manifests.
+- The help files of the tools (`Windows\Help\mui\*.chm`, 50 files).
+- Together they take about 81 MB.
 
 ### Pictures and desktop themes
 

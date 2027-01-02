@@ -86,7 +86,7 @@ func TestUpdateWineOnce(t *testing.T) {
 	if err := UpdateWine(r.prefix, r.wine.Path, r.run); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.calls(t); !reflect.DeepEqual(got, [][]string{{"wineboot", "-u"}}) {
+	if got := r.calls(t); !reflect.DeepEqual(got, [][]string{{"-k"}, {"-w"}, {"wineboot", "-u"}, {"-k"}, {"-w"}}) {
 		t.Errorf("ran %q", got)
 	}
 	if !reflect.DeepEqual(r.seen, []string{Updating}) {
@@ -97,6 +97,31 @@ func TestUpdateWineOnce(t *testing.T) {
 	}
 	if WineOutdated(r.prefix, r.wine.Path) {
 		t.Error("outdated after")
+	}
+}
+
+// An update takes Wine's own tools away, and leaves another maker's program of the same name.
+func TestDropWineTools(t *testing.T) {
+	r := newUpdateRig(t, true)
+	system := filepath.Join(r.prefix, "drive_c/windows/system32")
+	if err := os.MkdirAll(system, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(r.prefix, "drive_c/xp"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	r.write(t, "drive_c/windows/system32/winecfg.exe", "MZ Wine builtin DLL")
+	r.write(t, "drive_c/windows/system32/whoami.exe", "MZ Wine builtin DLL")
+	r.write(t, "drive_c/windows/system32/progman.exe", "MZ Wine builtin DLL")
+	r.write(t, "drive_c/windows/system32/clock.exe", "MZ other")
+	r.write(t, "drive_c/windows/system32/services.exe", "MZ Wine builtin DLL")
+	if err := UpdateWine(r.prefix, r.wine.Path, r.run); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"winecfg.exe": false, "whoami.exe": false, "progman.exe": true, "clock.exe": true, "services.exe": true} {
+		if IsFile(filepath.Join(system, name)) != want {
+			t.Errorf("%s there: %v, want %v", name, !want, want)
+		}
 	}
 }
 
@@ -126,7 +151,7 @@ func TestUpdateWineInterrupted(t *testing.T) {
 	if err := UpdateWine(r.prefix, r.wine.Path, r.run); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.calls(t); !reflect.DeepEqual(got, [][]string{{"wineboot", "-u"}}) {
+	if got := r.calls(t); !reflect.DeepEqual(got, [][]string{{"-k"}, {"-w"}, {"wineboot", "-u"}, {"-k"}, {"-w"}}) {
 		t.Errorf("ran %q", got)
 	}
 	if got := r.stamp(); got != r.time || WineOutdated(r.prefix, r.wine.Path) {
@@ -229,5 +254,19 @@ func TestHoldWineUpdate(t *testing.T) {
 	os.WriteFile(stamp, []byte(now+"\n"), 0o666)
 	if err := HoldWineUpdate(prefix, wine); err != nil || read() != now {
 		t.Fatalf("current prefix: %v %q", err, read())
+	}
+}
+
+// The values that an update writes are noted, and no others.
+func TestNoteWrites(t *testing.T) {
+	r := newUpdateRig(t, true)
+	before := "[Software\\\\A] 1\n@=\"Computer\"\n\"b\"=hex:01,\\\n  02\n"
+	r.write(t, "system.reg", "[Software\\\\A] 2\n#time=3\n@=\"My Computer\"\n\"b\"=hex:01,\\\n  02\n\"c\"=hex:03,\\\n  04\n")
+	if err := noteWrites(r.prefix, []byte(before)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(r.prefix, WineWrote))
+	if want := "\n[Software\\\\A] 2\n@=\"My Computer\"\n\"c\"=hex:03,\\\n  04\n"; string(got) != want {
+		t.Errorf("noted %q, want %q", got, want)
 	}
 }

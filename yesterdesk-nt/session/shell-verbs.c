@@ -318,6 +318,16 @@ static bool regedit(const char *prefix, const char *wine, const char *text, View
     char *wow = g_build_filename(prefix, "drive_c/windows/syswow64/regedit.exe", NULL);
     const char *programs[] = { "regedit", is_file(wow) ? "C:\\windows\\syswow64\\regedit.exe" : NULL };
     char **env = wine_env(prefix);
+    /* Wine's own regedit.exe from Wine's folder, as w4w's setup: Windows' folder has Microsoft's. */
+    char *command = g_find_program_in_path(wine), *real = command ? realpath(command, NULL) : NULL;
+    char *bin = g_path_get_dirname(real ? real : "");
+    char *own[] = { g_build_filename(bin, "../lib/wine/x86_64-windows/regedit.exe", NULL),
+                    g_build_filename(bin, "../lib/wine/i386-windows/regedit.exe", NULL) };
+    if (is_file(own[0]) && is_file(own[1])) {
+        programs[0] = own[0];
+        programs[1] = programs[1] ? own[1] : NULL;
+        env = g_environ_setenv(env, "WINEDLLOVERRIDES", "mscoree,mshtml=;winemenubuilder.exe=d;regedit.exe=b", TRUE);
+    }
     for (int i = 0; i < 2 && ok && programs[i]; i++) {
         if (i == 0 ? view == VIEW_32 && programs[1] : view == NATIVE_VIEW)
             continue;
@@ -330,6 +340,11 @@ static bool regedit(const char *prefix, const char *wine, const char *text, View
     }
     g_strfreev(env);
     unlink(path);
+    free(real);
+    g_free(command);
+    g_free(bin);
+    g_free(own[0]);
+    g_free(own[1]);
     g_free(wow);
     g_free(windows);
     g_free(path);

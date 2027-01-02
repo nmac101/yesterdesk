@@ -104,7 +104,7 @@ When Linux asks for an administrator password (polkit; for example when a settin
   - Windows 7 does not run autorun.inf directly, so the project has not made an AutoRun-only form like Windows 2000 either.
   - AutoPlay is a candidate for the future.
 - In Snipping Tool, pressing the "名前を付けて保存" (Save As) button can leave a pen dot on the canvas below the button (the dot is not included in the saved file).
-- The "コンピューターの簡単操作" (Ease of Access) button of the logon screen (`--greeter`) does nothing. The input language button at the top left does not exist.
+- The "コンピューターの簡単操作" (Ease of Access) button of the LightDM logon screen (`--greeter`) does nothing. Yesterdesk's own login screen runs the real LogonUI.exe, where it works ([LOGIN-SCREEN.md](../../yesterdesk-shared/login/LOGIN-SCREEN.md)). The input language button at the top left does not exist.
 - What has been verified is the Japanese Windows 7 Professional SP1 (x64).
   - The English version was verified by replacing the ja-JP MUI of the extracted files with the en-US MUI from Microsoft's English language pack (KB2483139): logon screen, "ようこそ" (Welcome) and "ログオフしています" (Logging off), Start menu, folder windows, file dialogs.
   - The font is Segoe UI and the locale is `en_US.UTF-8`.

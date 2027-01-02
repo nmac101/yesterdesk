@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,7 +84,7 @@ var SystemFiles = []SystemFile{
 	// Command Prompt
 	{"cmd.exe", []string{"11"}},
 	// Task Manager and its help
-	{"taskmgr.exe", []string{"11"}}, {"taskmgr.hlp", []string{"18"}}, {"taskmgrw.chm", []string{"18"}},
+	{"taskmgr.exe", []string{"11"}}, {"taskmgr.hlp", []string{"18"}}, {"taskmgrw.chm", []string{"18"}}, {"secedit.chm", []string{"18"}},
 	// Private Character Editor (every XP has it)
 	{"eudcedit.exe", []string{"11"}},
 	// On-Screen Keyboard's switch input library and its helper
@@ -94,19 +95,81 @@ var SystemFiles = []SystemFile{
 	{"mfc42u.dll", []string{"11"}}, {"cards.dll", []string{"11"}},
 	// New: Compressed (zipped) Folder and Briefcase
 	{"zipfldr.dll", []string{"11"}}, {"syncui.dll", []string{"11"}}, {"syncapp.exe", []string{"11"}},
-	// New: Shortcut, XP's Create Shortcut wizard (NewLinkHere), which
-	// Wine's appwiz.cpl lacks; under its own name, beside Wine's.
-	{"appwiz.cpl", []string{"xp"}},
+	// Registry Editor and its libraries. In system32 too, where the Run box of the 32-bit shell
+	// looks first and Wine has its own.
+	{"regedit.exe", []string{"10", "11"}}, {"clb.dll", []string{"11"}}, {"ulib.dll", []string{"11"}},
+	{"winver.exe", []string{"11"}},
+	// Its icon and properties; what runs under this name stays Wine's, which starts the shell's.
+	{"explorer.exe", []string{"10", "11"}},
 }
 
-// TargetNames are files installed under another name than their own.
-var TargetNames = map[string]string{"appwiz.cpl": "xpappwiz.cpl", "taskmgrw.chm": "taskmgr.chm"}
+// Tools are XP's other programs with windows, in place of Wine's. appwiz.cpl is Add or Remove
+// Programs and the Create Shortcut wizard.
+var Tools = []string{"appwiz.cpl", "dpvsetup.exe", "dxdiag.exe", "joy.cpl", "msiexec.exe", "msinfo32.exe", "progman.exe", "regsvr32.exe", "wscript.exe"}
 
-// ShortcutCommand is HIVECLS.INF's command for New, Shortcut, with XP's wizard by its path.
-const ShortcutCommand = `RunDLL32 C:\xp\native\xpappwiz.cpl,NewLinkHere %1`
+// Commands are the Command Prompt's programs, in place of Wine's.
+var Commands = []string{"arp.exe", "attrib.exe", "cacls.exe", "chcp.com", "cscript.exe", "expand.exe", "extrac32.exe",
+	"fc.exe", "find.exe", "findstr.exe", "fsutil.exe", "hostname.exe", "ipconfig.exe", "lodctr.exe", "unlodctr.exe",
+	"makecab.exe", "mode.com", "more.com", "net.exe", "net1.exe", "netsh.exe", "netstat.exe", "ping.exe", "reg.exe",
+	"regini.exe", "runas.exe", "sc.exe", "schtasks.exe", "sdbinst.exe", "secedit.exe", "shutdown.exe", "sort.exe", "subst.exe",
+	"systeminfo.exe", "taskkill.exe", "tasklist.exe", "tree.com", "xcopy.exe"}
+
+// Internet are the programs and controls around Internet Explorer 6's engine, in place of Wine's:
+// HTML Help (hh.exe), HTML applications (mshta.exe), Internet Options and Windows Help. winhelp.exe is
+// the 16-bit one, which hands 32-bit help files to winhlp32.exe.
+var Internet = []string{"hh.exe", "mshta.exe", "winhlp32.exe", "winhelp.exe", "inetcpl.cpl", "hhctrl.ocx"}
+
+// commandLibraries are those that Commands need and Wine lacks.
+var commandLibraries = []string{"ifsutil.dll", "netmsg.dll", "neth.dll", "ureg.dll", "loadperf.dll", "framedyn.dll",
+	"netrap.dll", "scecli.dll", "ifmon.dll", "ipmontr.dll", "mprapi.dll"}
+
+func init() {
+	onDisc := map[string]string{}
+	for disc, name := range TargetNames {
+		onDisc[name] = disc
+	}
+	for _, name := range slices.Concat(Commands, commandLibraries, Tools, []string{"dxdiagn.dll", "xpsp1res.dll"}) {
+		if disc, ok := onDisc[name]; ok {
+			name = disc
+		}
+		SystemFiles = append(SystemFiles, SystemFile{name, []string{"11"}})
+	}
+	// hh.exe and winhlp32.exe are in the Windows folder on XP, and in system32 too, where Wine has its own.
+	SystemFiles = append(SystemFiles, SystemFile{"hh.exe", []string{"10", "11"}}, SystemFile{"winhlp32.exe", []string{"10", "11"}},
+		SystemFile{"winhelp.exe", []string{"10"}})
+	for _, name := range []string{"mshta.exe", "inetcpl.cpl", "inetcplc.dll", "hhctrl.ocx", "hhsetup.dll", "itss.dll", "itircl.dll"} {
+		SystemFiles = append(SystemFiles, SystemFile{name, []string{"11"}})
+	}
+	// The help of Internet Explorer and Registry Editor, the style and pictures of every help page
+	// (ntshared.chm, ntdef.chm), and the contents of Windows Help's own.
+	for _, name := range []string{"iexplore.chm", "iesupp.chm", "regedit.chm", "ntshared.chm", "ntdefw.chm", "winhlp32.cnt"} {
+		SystemFiles = append(SystemFiles, SystemFile{name, []string{"18"}})
+	}
+	// The crash window (Wine patch kernelbase-xp-error-report), with its texts for each language.
+	for _, name := range []string{"dwwin.exe", "faultrep.dll"} {
+		SystemFiles = append(SystemFiles, SystemFile{name, []string{"11"}})
+	}
+	for _, language := range errorLanguages {
+		name := "dwil" + language + ".dll"
+		SystemFiles = append(SystemFiles, SystemFile{name, []string{language}})
+		TargetNames[name] = "dwintl.dll"
+	}
+	Native = append(slices.Concat(Native, Commands, Tools, Internet), "loadperf")
+}
+
+// errorLanguages are those of XP's media (a disc has its own and English); each has a folder in system32.
+var errorLanguages = []string{"1025", "1028", "1029", "1030", "1031", "1032", "1033", "1035", "1036", "1037", "1038", "1040",
+	"1041", "1042", "1043", "1044", "1045", "1046", "1049", "1053", "1054", "1055", "2052", "2070", "3076", "3082"}
+
+// TargetNames are files installed under another name than their own.
+var TargetNames = map[string]string{"taskmgrw.chm": "taskmgr.chm", "ntdefw.chm": "ntdef.chm",
+	"sctasks.exe": "schtasks.exe", "sysinfo.exe": "systeminfo.exe"}
+
+// ShortcutCommand is what XP's shell32.dll registers for New, Shortcut.
+const ShortcutCommand = `rundll32.exe appwiz.cpl,NewLinkHere %1`
 
 // Native are files of these components that Wine has as well: XP's run in their place.
-var Native = []string{"notepad.exe", "cmd.exe", "taskmgr.exe", "wordpad.exe", "write.exe", "cards"}
+var Native = []string{"notepad.exe", "cmd.exe", "taskmgr.exe", "wordpad.exe", "write.exe", "cards", "regedit.exe", "winver.exe"}
 
 // Classes are those that HIVECLS.INF registers whole for these: the
 // Briefcase (its folder is syncui.dll's), Sound Recorder's Wave Sound and
@@ -114,12 +177,14 @@ var Native = []string{"notepad.exe", "cmd.exe", "taskmgr.exe", "wordpad.exe", "w
 // protocol keys) at every start, and without them asks whether to repair
 // "settings changed by another program". Unknown is a file of a type without
 // a program: opening it asks for one, and Notepad is in the list.
-var Classes = []string{"Unknown", `Applications\notepad.exe`, `*\OpenWithList\Notepad.exe`, "Briefcase", `CLSID\{85BBD920-42A0-1069-A2E4-08002B30309D}`, "SoundRec",
+var Classes = []string{"regfile", "Unknown", `Applications\notepad.exe`, `*\OpenWithList\Notepad.exe`, "Briefcase", `CLSID\{85BBD920-42A0-1069-A2E4-08002B30309D}`, "SoundRec",
 	"MPlayer", "AVIFile", "MIDFile", `CLSID\{00022601-0000-0000-C000-000000000046}`,
 	`CLSID\{00022602-0000-0000-C000-000000000046}`, `CLSID\{00022603-0000-0000-C000-000000000046}`}
 
-// Register is what XP's setup registers (SYSSETUP.INF's RegisterDlls) for the New menu.
-var Register = []string{"zipfldr.dll"}
+// Register is what XP's setup registers (SYSSETUP.INF's RegisterDlls): the New menu's
+// Compressed Folder, the list of programs of Add or Remove Programs, and HTML Help.
+// Not itss.dll: regsvr32 loads Wine's, whose classes are registered already.
+var Register = []string{"zipfldr.dll", "appwiz.cpl", "hhctrl.ocx", "itircl.dll"}
 
 // MIDI: XP's General MIDI sound set, DirectMusic's default collection, and
 // our synth driver on DirectMusic, which winmm loads from Drivers32 (Wine
@@ -432,20 +497,23 @@ type Folder struct {
 	Windows string
 }
 
-// Folders are {directory ID: folders}; 'xp' is ours. System files go to
+// Folders are {directory ID: folders}. System files go to
 // syswow64, where XP's 32-bit programs look for them; programs also to
 // system32, so that 64-bit Wine programs start them too. Program Files is
 // both of Wine's, as for Windows Media Player.
 func Folders(prefix, user string) map[string]Folder {
 	c := pypath.Join(prefix, "drive_c")
-	return map[string]Folder{
-		"xp":    {[]string{pypath.Join(c, "xp/native")}, `C:\xp\native`},
+	folders := map[string]Folder{
 		"10":    {[]string{pypath.Join(c, "windows")}, `C:\windows`},
 		"11":    {[]string{pypath.Join(c, "windows/syswow64")}, `C:\windows\system32`},
 		"18":    {[]string{pypath.Join(c, "windows/help")}, `C:\windows\help`},
 		"53":    {[]string{pypath.Join(c, "users", user)}, `C:\users\` + user},
 		"16422": {[]string{pypath.Join(c, "Program Files"), pypath.Join(c, "Program Files (x86)")}, `C:\Program Files`},
 	}
+	for _, language := range errorLanguages {
+		folders[language] = Folder{[]string{pypath.Join(c, "windows/syswow64", language)}, `C:\windows\system32\` + language}
+	}
+	return folders
 }
 
 var templatesValue = regexp.MustCompile(`(?m)^"Templates"="([A-Za-z]):((?:[^"\\]|\\.)*)"$`)
@@ -534,7 +602,7 @@ func Plan(assets, prefix, user string) ([]CopyPlan, map[string]*Inf, []*Item, er
 		if directory == "53" { // only the templates (ACCESSOR.INF's Templates)
 			targets = []string{pypath.Join(userTemplates, target)}
 		}
-		if directory == "11" && strings.HasSuffix(pystr.Lower(target), ".exe") {
+		if directory == "11" && (strings.HasSuffix(pystr.Lower(target), ".exe") || strings.HasSuffix(pystr.Lower(target), ".com")) {
 			targets = append(targets, pypath.Join(prefix, "drive_c/windows/system32", target))
 		}
 		copies = append(copies, CopyPlan{path, targets})
@@ -646,14 +714,21 @@ func Overrides() string {
 	lines := []string{"Windows Registry Editor Version 5.00", "", `[HKEY_CURRENT_USER\Software\Wine\DllOverrides]`}
 	for _, name := range Native {
 		order := "native"
-		if name == "taskmgr.exe" {
+		if name == "taskmgr.exe" || name == "regedit.exe" || name == "winver.exe" || slices.Contains(Commands, name) || slices.Contains(Tools, name) || slices.Contains(Internet, name) || name == "loadperf" {
 			// An extract from before it was a part of these leaves Wine's in place.
 			order = "native,builtin"
 		}
 		lines = append(lines, `"`+name+`"="`+order+`"`)
 	}
-	command := strings.ReplaceAll(ShortcutCommand, `\`, `\\`)
-	lines = append(lines, "", `[HKEY_CLASSES_ROOT\.lnk\ShellNew]`, `"Command"="`+command+`"`)
+	// Wine's own appwiz.cpl installs Gecko and Mono (Wine patch control-xp-wine-appwiz).
+	lines = append(lines, `"explorer.exe"="builtin"`, "",
+		`[HKEY_CURRENT_USER\Software\Wine\AppDefaults\dxdiag.exe\DllOverrides]`, `"dxdiagn"="native,builtin"`, "",
+		`[HKEY_CURRENT_USER\Software\Wine\AppDefaults\netsh.exe\DllOverrides]`, `"mprapi"="native,builtin"`, "",
+		`[HKEY_CURRENT_USER\Software\Wine\AppDefaults\control.exe\DllOverrides]`, `"appwiz.cpl"="builtin"`)
+	lines = append(lines, "", `[HKEY_CLASSES_ROOT\.lnk\ShellNew]`, `"Command"="`+ShortcutCommand+`"`)
+	// HIVEDEF.INF's: more.com takes file names only with the extensions.
+	lines = append(lines, "", `[HKEY_CURRENT_USER\Software\Microsoft\Command Processor]`, `"EnableExtensions"=dword:00000001`,
+		`"CompletionChar"=dword:00000009`, `"DefaultColor"=dword:00000000`)
 	return strings.Join(lines, "\r\n") + "\r\n\r\n"
 }
 

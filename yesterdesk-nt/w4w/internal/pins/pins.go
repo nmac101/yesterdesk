@@ -18,6 +18,7 @@ import (
 	"yesterdesk-nt/w4w/internal/pypath"
 	"yesterdesk-nt/w4w/internal/pyshutil"
 	"yesterdesk-nt/w4w/internal/pystr"
+	"yesterdesk-nt/w4w/internal/shellprefix"
 	"yesterdesk-nt/w4w/internal/textenc"
 	"yesterdesk-nt/w4w/internal/winerun"
 	"yesterdesk-nt/w4w/internal/xputil"
@@ -30,7 +31,8 @@ Menu Internet Applications registered under Software\Clients\StartMenuInternet
 and Software\Clients\Mail (https://learn.microsoft.com/windows/win32/shell/start-menu-reg).
 They are registered here as the Linux desktop's web browser (xdg-settings) and
 mailto handler (xdg-mime), started through linux-launch.exe with their own
-icons, and the desktop's Internet icon opens the same browser. Below them, as on
+icons. Without a Linux browser "Internet" is XP's Internet Explorer; without a
+mail program there is no "E-mail". Below them, as on
 XP, come the most used programs, XP's own list. To pin programs of your own, list desktop file IDs in pins.txt
 (one per line, at the project root). The Start menu keeps the height of its
 right column, which has XP's full set of items.
@@ -54,6 +56,10 @@ const (
 	iexplore = `C:\xp\bin\iexplore.exe`
 	// The real Internet Explorer 6, for the icon of that name on the desktop.
 	realIE = `C:\Program Files\Internet Explorer\iexplore.exe`
+	// XP's E-mail item, and the value of Clients\Mail that tells that it was unpinned here for
+	// want of a mail program: with one it comes back, unless the user took it away.
+	email  = `shell:::{2559a1f5-21d7-11d4-bdaf-00c04f60b9f0}`
+	noMail = "YesterdeskNtUnpinned"
 )
 
 var (
@@ -156,10 +162,13 @@ func nameOf(e *pyjson.Object, fileID string) string {
 	return fileID
 }
 
+// linuxClient is the name and the icon of the Linux program FILEID.
+func linuxClient(links *pyjson.Object, fileID string) (string, string) {
+	return strings.ReplaceAll(nameOf(entry(links, fileID), fileID), `"`, ""), icons + `\` + fileID + ".ico,0"
+}
+
 // clientKeys are the registry lines of one Start Menu Internet Application.
-func clientKeys(root, key string, e *pyjson.Object, fileID, command string) []string {
-	name := strings.ReplaceAll(nameOf(e, fileID), `"`, "")
-	icon := icons + `\` + fileID + ".ico,0"
+func clientKeys(root, key, name, icon, command string) []string {
 	base := "[" + root + `\` + key + "]"
 	command = strings.ReplaceAll(strings.ReplaceAll(command, `\`, `\\`), `"`, `\"`)
 	return []string{base, `@="` + name + `"`, `"LocalizedString"="` + name + `"`, "",
@@ -183,31 +192,36 @@ func registerClients(base []string, prefix, wine string, links *pyjson.Object) (
 	mailer := pick(links, xdgDefault(base, "xdg-mime", "query", "default", "x-scheme-handler/mailto"), mailers)
 	lines := []string{"Windows Registry Editor Version 5.00", ""}
 	clients := `HKEY_LOCAL_MACHINE\Software\Clients`
+	_, err := os.Stat(filepath.Join(prefix, "drive_c/xp/ie/iexplore.exe"))
+	hasIE := err == nil
 	// Start over: earlier registrations (Wine's winebrowser.exe among them).
 	lines = append(lines, "[-"+clients+`\StartMenuInternet]`, "", "[-"+clients+`\Mail]`, "")
+	// XP's explorer realigns the Internet item with the program that opens
+	// http links. Both are our stand-in (also named iexplore.exe), which opens
+	// the Linux browser, or without one the real Internet Explorer.
+	internet, name, icon := "", "Internet Explorer", realIE+",0"
 	if browser != "" {
-		// XP's explorer realigns the Internet item with the program that opens
-		// http links; both are our stand-in (also named iexplore.exe), which
-		// opens this browser.
+		internet = iexplore
+		name, icon = linuxClient(links, browser)
+	} else if hasIE {
+		internet = realIE
+	}
+	if internet != "" {
 		lines = append(lines, "["+clients+`\StartMenuInternet]`, `@="IEXPLORE.EXE"`, "")
-		lines = append(lines, clientKeys(clients+`\StartMenuInternet`, "IEXPLORE.EXE", entry(links, browser), browser,
-			`"`+iexplore+`"`)...)
+		lines = append(lines, clientKeys(clients+`\StartMenuInternet`, "IEXPLORE.EXE", name, icon, `"`+internet+`"`)...)
 		for _, protocol := range []string{"http", "https", "ftp"} {
 			lines = append(lines, `[HKEY_CLASSES_ROOT\`+protocol+`\shell\open\command]`,
-				`@="\"`+strings.ReplaceAll(iexplore, `\`, `\\`)+`\" \"%1\""`, "")
+				`@="\"`+strings.ReplaceAll(internet, `\`, `\\`)+`\" \"%1\""`, "")
 		}
 	}
 	// The Internet Explorer icon on the desktop: the real one where XP's is installed.
-	icon := ""
-	if browser != "" {
-		icon = iexplore
+	desktop := internet
+	if hasIE {
+		desktop = realIE
 	}
-	if _, err := os.Stat(filepath.Join(prefix, "drive_c/xp/ie/iexplore.exe")); err == nil {
-		icon = realIE
-	}
-	if icon != "" {
+	if desktop != "" {
 		lines = append(lines, `[HKEY_CLASSES_ROOT\CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\shell\OpenHomePage\command]`,
-			`@="\"`+strings.ReplaceAll(icon, `\`, `\\`)+`\""`, "")
+			`@="\"`+strings.ReplaceAll(desktop, `\`, `\\`)+`\""`, "")
 	}
 	if mailer != "" {
 		key := strings.TrimSuffix(mailer, ".desktop")
@@ -226,7 +240,11 @@ func registerClients(base []string, prefix, wine string, links *pyjson.Object) (
 		} else {
 			command = `"` + launch + `" xdg-open mailto:`
 		}
-		lines = append(lines, clientKeys(clients+`\Mail`, key, e, mailer, command)...)
+		name, icon := linuxClient(links, mailer)
+		lines = append(lines, clientKeys(clients+`\Mail`, key, name, icon, command)...)
+	} else {
+		// Empty, not absent: an update of Wine's would name its own here.
+		lines = append(lines, "["+clients+`\Mail]`, `@=""`, `"`+noMail+`"="1"`, "")
 	}
 	// XP's full right column. StartMenuInit: XP's first logon would clear the
 	// usage data and the pins.
@@ -294,9 +312,15 @@ func Run(args []string, base []string) int {
 	if links == nil {
 		return exit.Report("", exit.Fail("Run .local/bridge/linux-apps first"))
 	}
+	unpinned := shellprefix.RegistryValues(filepath.Join(prefix, "system.reg"), `Software\\Clients\\Mail`)[noMail] != ""
 	browser, mailer := registerClients(base, prefix, wine, links)
 	fmt.Printf("Internet: %s, E-mail: %s\n", or(browser, "none"), or(mailer, "none"))
 	env := winerun.Env(base, "WINEPREFIX="+prefix, "WINEDEBUG=-all")
+	if mailer == "" && !unpinned {
+		xputil.Run(env, false, 0, wine, `C:\xp\bin\startmenu.exe`, "unpin", email)
+	} else if mailer != "" && unpinned {
+		xputil.Run(env, false, 0, wine, `C:\xp\bin\startmenu.exe`, "pin", email)
+	}
 	out, _, _ := xputil.Capture(env, 0, nil, false, wine, `C:\xp\bin\startmenu.exe`, "list")
 	current := pystr.Lower(out)
 	var own []string

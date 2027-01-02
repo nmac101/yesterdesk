@@ -369,6 +369,8 @@ cp -r "$update"/{server,pages,unbranded} "$root/.local/bridge/windows-update/"
 find "$root/.local/bridge/windows-update" -name '*.cab' -delete # no programs of Microsoft
 # XP's logon and log off sounds (session/supervisor.c).
 job compile playsound.exe "$root/session/playsound.c" -mwindows -lwinmm -lshell32
+# Windows 7's window for a program that crashed (w4w win7 puts it in C:\w7).
+MINGW_CC=x86_64-w64-mingw32-gcc job compile crash-report.exe -D_WIN32_WINNT=0x0601 "$root/session/crash-report.c" -mwindows -lwer -lversion
 # XP Explorer's helpers (xp-explorer/helpers), for the session too: the
 # notification area's network, battery and volume icons, the Start menu's
 # most used programs, and the stand-in iexplore.exe that opens the Linux browser.
@@ -402,6 +404,14 @@ job compile linuxnp.dll -std=gnu11 -shared "$helpers/linuxnp.c" "$helpers/linuxn
 job compile linuxshare.dll -std=gnu11 -shared "$helpers/linuxshare.c" "$helpers/linuxshare.def" \
     -Wl,--kill-at -static-libgcc -lnetapi32 -ladvapi32 \
     -loleaut32 -luuid
+# Both for Windows 7 (w4w win7 puts them in C:\w7\bin without the 64): their
+# exports are undecorated.
+for provider in linuxnp linuxshare; do
+    def64=$work/${provider}64.def
+    sed 's/@[0-9]*$//' "$helpers/$provider.def" > "$def64"
+    MINGW_CC=x86_64-w64-mingw32-gcc job compile "${provider}64.dll" -std=gnu11 -shared \
+        "$helpers/$provider.c" "$def64" -static-libgcc -lnetapi32 -ladvapi32 -loleaut32 -luuid
+done
 # XP's User Accounts: the provider Wine's netapi32 passes accounts to (patch netapi32-local-accounts), and
 # its helper beside it (account, below), which runs the root helper through pkexec.
 job compile linuxaccounts.dll -std=gnu11 -shared "$helpers/linuxaccounts.c" \
@@ -425,6 +435,9 @@ MINGW_CC=x86_64-w64-mingw32-gcc job compile swsynth64.dll -std=gnu11 -shared \
 # What XP's own LogonUI.exe asks on the login screen (yesterdesk-shared/login).
 job compile shgina.dll -std=gnu11 -shared "$root/greeter/shgina.c" "$root/greeter/shgina.def" \
     -Wl,--kill-at -static-libgcc -lole32 -loleaut32 -lgdiplus -luuid
+# The same for Windows 7's.
+MINGW_CC=x86_64-w64-mingw32-gcc job compile logon7.dll -std=gnu11 -shared "$root/greeter/logon7.c" \
+    "$root/greeter/logon7.def" -static-libgcc -lrpcrt4 -lnetapi32 -ladvapi32 -lole32
 # Stand-ins for XP programs that the prefix lacks: one source under two names;
 # w4w extras installs each only where XP has none.
 for name in hnetwiz.dll wzcdlg.dll; do

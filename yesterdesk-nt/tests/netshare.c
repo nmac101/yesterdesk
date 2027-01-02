@@ -187,6 +187,15 @@ int main(void)
     check_firewall();
     check_guests();
 
+    /* Level 503 begins as 502. Windows 7's sharing menu needs it and a list that is not empty. */
+    r = NetShareEnum(NULL, 503, (BYTE **)&got, MAX_PREFERRED_LENGTH, &count, &total, NULL);
+    check(!r && count && !wcscmp(got->shi502_netname, L"IPC$") && got->shi502_type == (STYPE_IPC | STYPE_SPECIAL),
+          "IPC$ is always listed, at level 503 too", r);
+    if (!r) NetApiBufferFree(got);
+    got = NULL;
+    r = NetShareDel(NULL, (WCHAR *)L"IPC$", 0);
+    check(r != NERR_Success, "and stays", r);
+
     NetShareDel(NULL, (WCHAR *)NAME, 0);  /* left by an earlier run */
     CreateDirectoryW(FOLDER, NULL);
     info.shi502_netname = (WCHAR *)NAME;

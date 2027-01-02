@@ -76,7 +76,7 @@ func bridge() string { return filepath.Join(root(), ".local/bridge") }
 
 // Version is bumped when apply() changes; setup.sh applies it again on
 // existing prefixes.
-const Version = "70"
+const Version = "72"
 
 // Marker is the file that records the applied version.
 const Marker = ".xp-extras"
@@ -147,10 +147,10 @@ const (
 )
 
 var (
-	// IE6's engine (assets/ie) for XP's wizards that show HTML:
-	// Add a network place (netplwiz.dll, started through rundll32) and Print
-	// pictures (photowiz.dll, in XP Explorer's own process).
-	ieEngineHosts = []string{"rundll32.exe", "xp-explorer.exe"}
+	// IE6's engine (assets/ie) for XP's wizard that shows HTML in XP Explorer's
+	// own process: Print pictures (photowiz.dll). Those in rundll32 (Add a network
+	// place, netplwiz.dll) have all of it, see xpprefix.IEHosts.
+	ieEngineHosts = []string{"xp-explorer.exe"}
 	ieShared      = []string{"urlmon", "wininet", "mlang"}
 	// The second is that of versions up to 69, the third that of versions up to 367.
 	standInMarks = [][]byte{textenc.UTF16LEBytes("Yesterdesk NT stand-in"), textenc.UTF16LEBytes("Not implemented yet."), textenc.UTF16LEBytes("YesterDesk NT stand-in")}
@@ -499,7 +499,7 @@ func readINF(path string) string {
 	return text
 }
 
-// wizards is IE6's engine in rundll32 and XP Explorer, and the classes of
+// wizards is IE6's engine in XP Explorer, and the classes of
 // XP's wizards that use it (IE_ENGINE_HOSTS), as .reg texts.
 func wizards(assets string) []string {
 	r := xpprefix.NewReg()
@@ -1086,8 +1086,9 @@ func installComponents(assets, prefix, wine string) {
 		}
 		return nil
 	}
+	// SYSSETUP.INF's 3: DllRegisterServer and DllInstall.
 	register := func(path string) error {
-		xputil.Run(e, false, 0, wine, `C:\windows\syswow64\regsvr32.exe`, "/s", path)
+		xputil.Run(e, false, 0, wine, `C:\windows\syswow64\regsvr32.exe`, "/s", "/i", path)
 		return nil
 	}
 	// XP's Wave Sound class (SoundRec, for .wav) has only Record; on XP, Windows
@@ -1132,6 +1133,12 @@ func installComponents(assets, prefix, wine string) {
 	copies, items, err := xpcomponents.Install(assets, prefix, user(prefix),
 		func(text string) error { regedit(wine, prefix, text); return nil }, links, register)
 	must(err)
+	if pyshutil.IsFile(filepath.Join(assets, "accessories/mshta.exe")) {
+		// The file type of HTML applications (.hta).
+		xputil.Run(e, false, 0, wine, `C:\windows\syswow64\mshta.exe`, "/register")
+		// The list of Internet Options' Advanced tab.
+		xputil.Run(e, false, 0, wine, `C:\windows\syswow64\regsvr32.exe`, "/s", "/n", "/i", `C:\windows\system32\inetcpl.cpl`)
+	}
 	n := 0
 	for _, i := range items {
 		if i.File != "" {
@@ -1236,6 +1243,54 @@ func regionalFormats(assets, prefix, wine string) {
 		text += `"` + name + `"=` + xpnetwork.RegString(value) + "\r\n"
 	}
 	regedit(wine, prefix, text)
+}
+
+var fileVersion = regexp.MustCompile(`FileVersion\x00+\d+\.\d+\.(\d+)\.\d+ \(([^)]+)\)`)
+
+// buildLab is XP's BuildLab ("2600.xpsp.080413-2111"), which its setup takes from the same
+// build as kernel32.dll's file version, "5.1.2600.5512 (xpsp.080413-2111)". "" without one.
+func buildLab(kernel32 []byte) string {
+	m := fileVersion.FindStringSubmatch(textenc.UTF16LEReplace(kernel32))
+	if m == nil {
+		return ""
+	}
+	return m[1] + "." + m[2]
+}
+
+// aboutRegistry is what the About dialogs show: XP's own in every program (Wine patch
+// shell32-xp-about), the build, and the user's name unless there is an owner already.
+func aboutRegistry(assets, prefix string) *xpprefix.Reg {
+	r := xpprefix.NewReg()
+	r.Add(`HKCU\Software\Wine\DllOverrides`, `C:\xp\native\shell32`, "native")
+	nt := `HKLM\Software\Microsoft\Windows NT\CurrentVersion`
+	if data, err := os.ReadFile(filepath.Join(assets, "locale/kernel32.dll")); err == nil {
+		if lab := buildLab(data); lab != "" {
+			r.Add(nt, "BuildLab", lab)
+		}
+	}
+	if owner := shellprefix.RegistryValues(filepath.Join(prefix, "system.reg"),
+		`Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion`)["RegisteredOwner"]; owner == "" || owner == `""` {
+		r.Add(nt, "RegisteredOwner", winerun.LoginName())
+	}
+	return r
+}
+
+// errorReporting is XP's window for a program that crashed (HIVESFT.INF's values), without
+// its button to send a report: Microsoft's policy for that. regedit here is the 32-bit one,
+// so Wine's debugger stays for 64-bit programs, which XP's files cannot serve: without a window.
+func errorReporting() *xpprefix.Reg {
+	r := xpprefix.NewReg()
+	r.Add(`HKCU\Software\Wine\DllOverrides`, "faultrep", "native,builtin")
+	r.Add(`HKCU\Software\Wine\WineDbg`, "ShowCrashDialog", "0", "REG_DWORD")
+	reporting := `Software\Microsoft\PCHealth\ErrorReporting`
+	for _, name := range []string{"AllOrNone", "IncludeMicrosoftApps", "IncludeWindowsApps", "IncludeKernelFaults", "DoReport", "ShowUI"} {
+		r.Add(`HKLM\`+reporting, name, "1", "REG_DWORD")
+	}
+	r.Add(`HKLM\Software\Policies\Microsoft\PCHealth\ErrorReporting\DW`, "DWNeverUpload", "1", "REG_DWORD")
+	debugger := `HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug`
+	r.Add(debugger, "Auto", "1")
+	r.Add(debugger, "Debugger", "drwtsn32 -p %ld -e %ld -g")
+	return r
 }
 
 var mapID = regexp.MustCompile(`Time Zones\\([^"]+)","MapID",0x00000002,"([^"]*)"`)
@@ -1663,6 +1718,10 @@ func apply(prefix, wine string) error {
 	regedit(wine, prefix, registry(language).Text())
 	regedit(wine, prefix, xpprefix.XPRegistrations(assets))
 	regionalFormats(assets, prefix, wine)
+	regedit(wine, prefix, aboutRegistry(assets, prefix).Text())
+	if pyshutil.IsFile(filepath.Join(assets, "accessories/faultrep.dll")) {
+		regedit(wine, prefix, errorReporting().Text())
+	}
 	if pyshutil.IsFile(filepath.Join(assets, "network", sharing)) {
 		regedit(wine, prefix, sharingRegistry().Text())
 	}
@@ -1671,7 +1730,11 @@ func apply(prefix, wine string) error {
 	} else {
 		fmt.Printf("* Left out: %s, which Printers and Faxes needs, were not both extracted\n", strings.Join(printDLLs, " and "))
 	}
-	regedit(wine, prefix, accountsRegistry().Text())
+	services := accountsRegistry()
+	// netsh's contexts that XP's files serve here: "interface" and "interface ip" (HIVESFT.INF).
+	services.Add(`HKLM\SOFTWARE\Microsoft\NetSh`, "1", "ipmontr.dll")
+	services.Add(`HKLM\SOFTWARE\Microsoft\NetSh`, "2", "ifmon.dll")
+	regedit(wine, prefix, services.Text())
 	for _, text := range wizards(assets) {
 		regedit(wine, prefix, text)
 	}

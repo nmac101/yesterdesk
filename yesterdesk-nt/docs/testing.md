@@ -36,10 +36,16 @@ Abbreviations used in this file: WM = window manager, prefix = Wine prefix, PID 
   - The test also writes the results to `richedit-lines.txt`.
   - The test assumes MS Gothic and 96 DPI.
   - The test also runs on XP.
+- `tests/uuid-sequential.c`: checks that `UuidCreateSequential` succeeds with and without a network adapter (`rpcrt4-uuid-without-adapter`).
+- `tests/richedit-target.c [OUTPUT]`: checks that RichEdit rounds font sizes, indents, tabs and bullets to whole pixels at several zooms, and where lines break with the screen and the default printer as target device (`EM_SETTARGETDEVICE`) (`riched20-target-device`; PASS/FAIL).
+  - Without a printer, the checks with another resolution are skipped.
 - `tests/context-help.c [--hold seconds]`: tests the pop-up balloons that explain controls (`user32-winhlp32-context-popups`): showing them with F1, "?" and right-click, their position, and closing them with Esc and a click.
   - The test needs `windows\help\windows.hlp`.
   - The test moves the keyboard and mouse, so do not do anything else while it runs.
+  - Start it from the session's Run box. Outside the session, the taskbar takes the focus after the pop-up.
+  - It passes with Wine's winhlp32 and with XP's (`user32-microsoft-winhlp32`).
   - The test also runs on XP.
+- `tests/ie-calls.c`: checks two calls that Internet Explorer needs, `AssocQueryKey` (`shell32-assoc-getkey`) and `SHGetInverseCMAP` (`shlwapi-inverse-cmap`; PASS/FAIL).
 - `tests/msxml-load-dispatch.c`: tests `load` with a DOMDocument passed as VT_DISPATCH (`msxml3-load-dispatch`).
   - The test also runs on XP.
   - Exit code 0 means PASS.
@@ -121,6 +127,7 @@ Abbreviations used in this file: WM = window manager, prefix = Wine prefix, PID 
   - The test restores the values.
   - Run the test in a Windows 7 session (PASS/FAIL).
 - `tests/expand-paths.c`: checks that `GetDriveTypeW` returns the same type for a volume GUID path as for `C:\`, and that `ExtractIconExW` and `PrivateExtractIconsW` return icons for file names that still contain `%SystemRoot%` (`kernelbase-drivetype-volume-guid`, `user32-expand-icon-file-names`).
+  - It also checks that `PrivateExtractIconExW` returns no handles for a file without icons (`user32-extract-icon-none`). This was not compared with Windows.
   - This behavior is the same as on the reference Windows 7 machine.
   - The test runs anywhere.
   - The test also writes to the file given as an argument (PASS/FAIL).
@@ -223,6 +230,7 @@ Abbreviations used in this file: WM = window manager, prefix = Wine prefix, PID 
   - the record of unchanged files (`internal/samefile`), among others
 - `tests/xp_language.py [ja=ASSETS] [en=ASSETS] [de=ASSETS]`: checks that `w4w media` correctly determines the language of extracted files.
   - The test is skipped if there are no ASSETS.
+- `tests/microsoft_commands.py xp|win7 [PREFIX]`: checks that the programs of the Command Prompt in an XP or Windows 7 prefix are Microsoft's files and that Wine is set to start them, not its own (skipped if there is no PREFIX).
 - `tests/extraction_integration.py [ASSETS]`: extracts from an installed Windows directory with `w4w extract` (skipped if there is no ASSETS).
 - Win32 programs that show what Windows programs see of the Linux kernel (compile with mingw, run in a prefix):
   - `tests/execution-state.c` with `tests/x-idle.c`: SetThreadExecutionState and X's idle time. `tests/awake-state.sh WINE PROGRAM IDLE_WATCH X_IDLE` checks what the session hears, with `tests/execution-state.c` or `tests/power-request.c` as the program.

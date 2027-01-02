@@ -52,8 +52,11 @@ func ParseRegistry(data []byte) *Registry {
 			if end < 0 {
 				continue
 			}
-			key = &Key{Path: string(line[1:end]), Stamp: strings.TrimPrefix(string(line[end+1:]), " "), Values: map[string]Value{}}
-			r.Keys[strings.ToLower(key.Path)] = key
+			path := strings.ToLower(string(line[1:end]))
+			if key = r.Keys[path]; key == nil { // WineWrote can have a key twice
+				key = &Key{Path: string(line[1:end]), Stamp: strings.TrimPrefix(string(line[end+1:]), " "), Values: map[string]Value{}}
+				r.Keys[path] = key
+			}
 		case key == nil:
 			head.Write(line)
 			head.WriteByte('\n')

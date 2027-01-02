@@ -15,6 +15,8 @@
 
 - The Internet Explorer icon on the desktop opens XP's own Internet Explorer 6 (`w4w/internal/pins/pins.go`).
 - Web links and "Internet" in the Start menu open the default browser of Linux, through the stand-in `C:\xp\bin\iexplore.exe` (`xp-explorer/helpers/iexplore.c`).
+  - Without a Linux browser they open XP's own Internet Explorer 6.
+- Without a Linux mail program, the Start menu has no "E-mail". It comes back with the next setup after a mail program is installed.
 - Internet Explorer 6 opens `https` pages with TLS 1.2, and it warns about a bad certificate (patches `secur32-old-client-protocols` and `wintrust-https-policy`).
 - Internet Explorer 6 cannot show most of today's sites correctly. Its page engine is from 2001.
 

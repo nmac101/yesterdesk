@@ -97,7 +97,21 @@ Audio tracks:
   - Jet 4.0 and ADO (ActiveX Data Objects), for programs of the XP era that use databases.
   - Accessories and games (Calculator, Paint, WordPad, Private Character Editor (the editor for user-defined characters, EUDC), Notepad and Command Prompt, Task Manager, Briefcase, Solitaire and others) and the "新規作成" (New) items.
   - The GM (General MIDI) instrument set of DirectMusic (`gm.dls`). MIDI is played with this instrument set by `swsynth.dll` (`xp-explorer/helpers/swsynth.c`), which Wine's `winmm-drivers32-midi` loads from Drivers32.
+- XP's own programs in place of Wine's (`w4w/internal/xpcomponents`): Registry Editor, About Windows, DirectX Diagnostic Tool, Game Controllers, System Information, Windows Installer, `regsvr32.exe`, `wscript.exe`, `dpvsetup.exe` and `progman.exe` (`Tools`), and the programs of the Command Prompt (`Commands`).
+  - `w4w` starts Wine's `regedit`, `reg`, `attrib` and `regsvr32` by their paths in Wine's own folder (`winerun.ownProgram`).
+  - `C:\windows\explorer.exe` is XP's file, for its icon and properties. What runs under that name is Wine's (`explorer.exe=builtin`).
+  - Add or Remove Programs (`appwiz.cpl`) is XP's. It lists 32-bit programs only. "Add/Remove Windows Components" opens nothing, because its program (`sysocmgr.exe`) is not installed.
+    - `control.exe` keeps Wine's `appwiz.cpl`, which installs Gecko and Mono (`control-xp-wine-appwiz`).
+  - The About window of 32-bit programs is XP's (`shell32-xp-about`). 64-bit programs still show Wine's.
+  - When a 32-bit program crashes, XP's own error window opens (`dwwin.exe`, `faultrep.dll`; `kernelbase-xp-error-report`).
+    - It has no button to send a report, because `w4w extras` sets Microsoft's policy `DWNeverUpload`.
+    - A 64-bit program that crashes closes without a window. Its backtrace goes to the session's log.
+  - System Information opens a page of Help and Support, which is not installed. So it shows nothing.
+- `ProductName` in the registry is the name of the session's Windows (`w4w/internal/shared`, `productName`). The version numbers beside it stay those of Windows 10, because the user's installers compare them (`ntdll-program-windows-version`).
 - Internet Explorer 6's HTML engine is used by iexplore.exe and wmplayer.exe, and also by rundll32.exe and XP's explorer, which lets XP wizards (Add Network Place, photo printing) open (mshtml stays disabled for other programs).
+- HTML Help (`hh.exe`, `hhctrl.ocx`), HTML applications (`mshta.exe`), Internet Options (`inetcpl.cpl`) and Windows Help (`winhlp32.exe`, `winhelp.exe`) are XP's (`Internet` in `w4w/internal/xpcomponents`).
+  - They use the same engine, and so do XP's accessories, whose Help menu opens HTML Help in their own process.
+  - The Privacy tab shows "Custom" until the user presses "Default".
 - So that XP's shell32 records "最近使ったファイル" (My Recent Documents), `Start_TrackDocs` and shdocvw's MruLongList are registered.
 - For entry points of components that are not installed from the CD, the DLL of `xp-explorer/helpers/standins.c` is placed.
   - "小規模オフィスまたはホーム ネットワークをセットアップする" (Set up a home or small office network) and "ワイヤレス ネットワークをセットアップする" (Set up a wireless network) open XP's "ネットワーク接続" (Network Connections) (XP has no setting that hides these two).
@@ -105,13 +119,14 @@ Audio tracks:
   - Publishing to the Web and ordering photo prints online are hidden by policy.
 - XP search:
   - `w4w extras` registers the search classes and folders from XP's self-registration information and installs Search Companion (srchasst; Rover the dog and others), Microsoft Agent (msagent), which animates the character, msxml3.dll, which reads the screen definition, and query.dll and the filters that read file contents (nlhtml.dll, offfilt.dll, mimefilt.dll).
-  - Only xp-explorer.exe uses XP's msxml3.dll and query.dll.
+  - Only xp-explorer.exe uses XP's query.dll. XP's msxml3.dll is also used by the programs with Internet Explorer 6's engine ([design.md](../design.md)).
   - A prefix without these extracted gets the classic search pane without the companion, and searching for contained text does not work.
   - As in XP, searching for contained text covers only file types that have a registered filter (files without an extension and the like are not found).
   - The Microsoft service behind "インターネットを検索する" (Search the Internet) has ended.
 - Component help (the "?" of dialogs, F1, "ヘルプ" (Help) on right-click):
   - `w4w extract` and `w4w extract-win2k` extract the help files on the installation media (`*.hlp`, 2 to 4 MB) and place them in the prefix's `windows\help`.
-  - Wine's winhlp32 displays them (patch `user32-winhlp32-context-popups`).
+  - In an XP session XP's winhlp32 displays them (patch `user32-microsoft-winhlp32`).
+  - In the other sessions Wine's winhlp32 displays them (patch `user32-winhlp32-context-popups`).
   - For an environment extracted before this existed, they can be added by passing the media with `setup.sh --media`.
   - Without the files, and on ReactOS, which has no help files, nothing appears.
 - The same components for Windows 7 and ReactOS:
