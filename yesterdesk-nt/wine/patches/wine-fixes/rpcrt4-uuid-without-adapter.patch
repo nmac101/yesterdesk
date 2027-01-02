@@ -1,0 +1,55 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] rpcrt4: UuidCreateSequential succeeds without a network adapter
+
+Windows behavior: without an adapter the node of the UUID is random and has the
+multicast bit, and the result is RPC_S_OK.
+Wine before: RPC_S_UUID_LOCAL_ONLY. Explorer of Windows 7 then left out the
+picture of its details pane and preview pane.
+Evidence: UuidCreateSequential on Windows 7 SP1 without an adapter;
+tests/uuid-sequential.c.
+Scope: all programs.
+---
+diff --git a/dlls/rpcrt4/rpcrt4_main.c b/dlls/rpcrt4/rpcrt4_main.c
+--- a/dlls/rpcrt4/rpcrt4_main.c
++++ b/dlls/rpcrt4/rpcrt4_main.c
+@@ -383,11 +383,12 @@ static RPC_STATUS RPC_UuidGetNodeAddress(BYTE *address)
+         }
+     }
+     /* We can't get a hardware address, just use random numbers.
+-       Set the multicast bit to prevent conflicts with real cards. */
++       Set the multicast bit to prevent conflicts with real cards.
++       yesterdesk-nt: Windows 7 returns RPC_S_OK then too; its Explorer
++       drops the picture of the details pane on any other value. */
+     else {
+         RtlGenRandom(address, ADDRESS_BYTES_NEEDED);
+         address[0] |= 0x01;
+-        status = RPC_S_UUID_LOCAL_ONLY;
+     }
+ 
+     free(adapter);
+diff --git a/dlls/rpcrt4/tests/rpc.c b/dlls/rpcrt4/tests/rpc.c
+--- a/dlls/rpcrt4/tests/rpc.c
++++ b/dlls/rpcrt4/tests/rpc.c
+@@ -805,18 +805,11 @@ static void test_UuidCreateSequential(void)
+     {
+         UUID guid2;
+ 
+-        if (!ret)
++        /* RPC_S_OK says nothing about the address: without a network adapter
++         * Windows 7 returns it with a random multicast one. */
++        if (ret)
+         {
+-            /* If the call succeeded, there's a valid (non-multicast) MAC
+-             * address in the uuid:
+-             */
+-            ok(!(guid1.Data4[2] & 0x01) || broken(guid1.Data4[2] & 0x01), /* Win 8.1 */
+-               "GUID does not appear to contain a MAC address: %s\n",
+-               wine_dbgstr_guid(&guid1));
+-        }
+-        else
+-        {
+-            /* Otherwise, there's a randomly generated multicast MAC address
++            /* there's a randomly generated multicast MAC address
+              * address in the uuid:
+              */
+             ok((guid1.Data4[2] & 0x01),

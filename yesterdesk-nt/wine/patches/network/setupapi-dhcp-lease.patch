@@ -1,0 +1,62 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] setupapi: the DHCP lease in Tcpip\Parameters\Interfaces
+
+Windows behavior: DhcpServer, DhcpNameServer, DhcpDomain, Lease, LeaseObtainedTime
+and LeaseTerminatesTime are in the key of the interface.
+Wine before: absent; ipconfig of Windows XP said "Autoconfiguration IP Address".
+Scope: all programs.
+---
+diff --git a/dlls/setupapi/netadapters.c b/dlls/setupapi/netadapters.c
+--- a/dlls/setupapi/netadapters.c
++++ b/dlls/setupapi/netadapters.c
+@@ -99,6 +99,8 @@ struct adapter
+     char  search[MAX_VALUES][128];
+     int   addresses, gateways, servers, suffixes, metric;
+     BOOL  dns_auto;
++    char  dhcp_server[16], dhcp_dns[128], dhcp_domain[128];  /* what DHCP gave */
++    DWORD dhcp_lease, dhcp_expiry;
+     BOOL  wireless;
+     BOOL  active;                /* its profile is active */
+     WCHAR written[1024];         /* TCP/IP's settings as last written or sent */
+@@ -231,6 +233,11 @@ static int read_adapters( struct adapter *list )
+             else if (!strcmp( line, "metric" )) adapter->metric = atoi( value );
+             else if (!strcmp( line, "wireless" )) adapter->wireless = atoi( value );
+             else if (!strcmp( line, "active" )) adapter->active = atoi( value );
++            else if (!strcmp( line, "dhcp-server" )) lstrcpynA( adapter->dhcp_server, value, sizeof(adapter->dhcp_server) );
++            else if (!strcmp( line, "dhcp-dns" )) lstrcpynA( adapter->dhcp_dns, value, sizeof(adapter->dhcp_dns) );
++            else if (!strcmp( line, "dhcp-domain" )) lstrcpynA( adapter->dhcp_domain, value, sizeof(adapter->dhcp_domain) );
++            else if (!strcmp( line, "dhcp-lease" )) adapter->dhcp_lease = strtoul( value, NULL, 10 );
++            else if (!strcmp( line, "dhcp-expiry" )) adapter->dhcp_expiry = strtoul( value, NULL, 10 );
+         }
+         fclose( file );
+     }
+@@ -311,6 +318,15 @@ static void read_settings( const WCHAR *guid, WCHAR *text, DWORD size )
+     RegCloseKey( key );
+ }
+ 
++static void set_dhcp( HKEY key, const WCHAR *name, const char *value )
++{
++    WCHAR text[128];
++
++    to_wide( value, text, ARRAY_SIZE(text) );
++    if (text[0]) set_string( key, name, text );
++    else RegDeleteValueW( key, name );
++}
++
+ /* The adapter's TCP/IP settings from its profile, where Windows has them. */
+ static void write_settings( struct adapter *adapter )
+ {
+@@ -357,6 +373,13 @@ static void write_settings( struct adapter *adapter )
+     if (adapter->suffixes) to_wide( adapter->search[0], domain, ARRAY_SIZE(domain) );
+     set_string( key, L"Domain", domain );
+     set_dword( key, L"InterfaceMetric", adapter->metric < 0 ? 0 : adapter->metric );
++    /* the lease, without which Windows XP's ipconfig takes the address for an automatic private one */
++    set_dhcp( key, L"DhcpServer", adapter->dhcp_server );
++    set_dhcp( key, L"DhcpNameServer", adapter->dhcp_dns );
++    set_dhcp( key, L"DhcpDomain", adapter->dhcp_domain );
++    set_dword( key, L"Lease", adapter->dhcp_lease );
++    set_dword( key, L"LeaseObtainedTime", adapter->dhcp_expiry - adapter->dhcp_lease );
++    set_dword( key, L"LeaseTerminatesTime", adapter->dhcp_expiry );
+     RegCloseKey( key );
+ }
+ 

@@ -1,0 +1,73 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] win32u: the Start menu's user picture is mixed with what is behind it now
+
+Purpose: the frame around the user picture of the Windows 7 Start menu was rough.
+Before (win32u-tray-window-alpha): the place of the semi-transparent window was
+stored with its image. The Start menu moves the window after it gave the image,
+so the edge was mixed with the wrong part of the background.
+Change: ask for the window's place when it is drawn.
+Evidence: compared with Windows 7 SP1.
+Scope: the Windows 7 session.
+---
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -3321,7 +3321,6 @@ struct shell_overlay
+     HWND owner;
+     struct window_surface *surface;  /* the overlay's surface, referenced */
+     RECT rect;     /* in the window */
+-    RECT window;   /* the window on the screen */
+     DWORD *bits;   /* rect's pixels, top-down */
+ };
+ static struct list shell_overlays = LIST_INIT( shell_overlays );
+@@ -3357,8 +3356,7 @@ static void restore_surface_rect( struct window_surface *surface, const RECT *re
+                       + rect->left, bits + (y - rect->top) * width, width * sizeof(*bits) );
+ }
+ 
+-static void save_shell_overlay( HWND owner, struct window_surface *surface, const RECT *rect, const RECT *window,
+-                                DWORD *bits )
++static void save_shell_overlay( HWND owner, struct window_surface *surface, const RECT *rect, DWORD *bits )
+ {
+     struct shell_overlay *overlay;
+ 
+@@ -3381,7 +3379,6 @@ static void save_shell_overlay( HWND owner, struct window_surface *surface, cons
+     overlay->owner = owner;
+     overlay->surface = surface;
+     overlay->rect = *rect;
+-    overlay->window = *window;
+     overlay->bits = bits;
+     pthread_mutex_unlock( &shell_overlays_lock );
+ }
+@@ -3391,6 +3388,8 @@ void blend_shell_overlays( struct window_surface *owner )
+ {
+     struct window_surface *flush[8];
+     struct shell_overlay *overlay;
++    RECT window;
++    WND *win;
+     DWORD *background = NULL;
+     POINT offset = {0};
+     SIZE size = {0};
+@@ -3402,9 +3401,13 @@ void blend_shell_overlays( struct window_surface *owner )
+     {
+         if (overlay->owner != owner->hwnd || overlay->surface == owner || count == ARRAY_SIZE(flush)) continue;
+         if (!background && !(background = get_tray_background( owner->hwnd, &offset, &size ))) break;
++        /* where it is now: the Start menu moves its user picture after it gave it its image */
++        if (!(win = get_win_ptr( overlay->surface->hwnd )) || win == WND_DESKTOP || win == WND_OTHER_PROCESS) continue;
++        window = win->rects.window;
++        release_win_ptr( win );
+         window_surface_lock( overlay->surface );
+         restore_surface_rect( overlay->surface, &overlay->rect, overlay->bits );
+-        blend_tray_background( overlay->surface, &overlay->rect, &overlay->window, offset, size, background );
++        blend_tray_background( overlay->surface, &overlay->rect, &window, offset, size, background );
+         add_bounds_rect( &overlay->surface->bounds, &overlay->rect );
+         window_surface_unlock( overlay->surface );
+         window_surface_add_ref( overlay->surface );
+@@ -3553,7 +3556,7 @@ BOOL WINAPI NtUserUpdateLayeredWindow( HWND hwnd, HDC hdc_dst, const POINT *pts_
+                  yesterdesk_nt_external_shell())
+             leave_out_translucent_edge( surface, &rect );
+         window_surface_unlock( surface );
+-        if (overlay_bits) save_shell_overlay( tray, surface, &rect, &new_rects.window, overlay_bits );
++        if (overlay_bits) save_shell_overlay( tray, surface, &rect, overlay_bits );
+         free( background );
+         if (deferred)
+         {

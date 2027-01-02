@@ -1,0 +1,78 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] kernelbase: XP's own window for a program that crashed
+
+Wine before: "Program Error" and the "Wine Debugger" console opened.
+Windows behavior: the error reporting window of dwwin.exe.
+Change: an unhandled exception goes to ReportFault first. Wine's own ReportFault
+says that it showed nothing, so that the debugger starts as before.
+Evidence: a program with a page fault shows XP's window and ends after Close.
+Scope: 32-bit programs in the XP session..
+---
+diff --git a/dlls/faultrep/faultrep.c b/dlls/faultrep/faultrep.c
+--- a/dlls/faultrep/faultrep.c
++++ b/dlls/faultrep/faultrep.c
+@@ -101,5 +101,5 @@ BOOL WINAPI AddERExcludedApplicationA(LPCSTR lpAppFileName)
+ EFaultRepRetVal WINAPI ReportFault(LPEXCEPTION_POINTERS pep, DWORD dwOpt)
+ {
+     FIXME("%p 0x%lx stub\n", pep, dwOpt);
+-    return frrvOk;
++    return frrvErrNoDW; /* yesterdesk-nt: no window was shown */
+ }
+diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -32,12 +32,14 @@
+ #include "winuser.h"
+ #define PSAPI_VERSION 1  /* avoid K32 function remapping */
+ #include "psapi.h"
++#include "errorrep.h"
+ #include "werapi.h"
+ 
+ #include "wine/exception.h"
+ #include "wine/asm.h"
+ #include "kernelbase.h"
+ #include "wine/debug.h"
++#include "wine/yesterdesk_nt.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(seh);
+ WINE_DECLARE_DEBUG_CHANNEL(winedbg);
+@@ -526,6 +528,28 @@ static void format_exception_msg( const EXCEPTION_POINTERS *ptr, char *buffer, i
+ }
+ 
+ 
++#ifdef __i386__
++/* XP's own error report window. TRUE when it was shown and no debugger was asked for. */
++static BOOL report_fault( EXCEPTION_POINTERS *epointers )
++{
++    EFaultRepRetVal (WINAPI *pReportFault)( LPEXCEPTION_POINTERS, DWORD );
++    HMODULE module;
++
++    if (yesterdesk_nt_shell() != YESTERDESK_NT_SHELL_XP) return FALSE;
++    if (!(module = LoadLibraryW( L"faultrep.dll" ))) return FALSE;
++    if (!(pReportFault = (void *)GetProcAddress( module, "ReportFault" ))) return FALSE;
++    switch (pReportFault( epointers, 0 ))
++    {
++    case frrvLaunchDebugger:
++    case frrvErrNoDW:
++    case frrvErrTimeout:
++        return FALSE;
++    default:
++        return TRUE;
++    }
++}
++#endif
++
+ /******************************************************************
+  *		start_debugger
+  *
+@@ -546,6 +570,10 @@ static BOOL start_debugger( EXCEPTION_POINTERS *epointers, HANDLE event )
+     format_exception_msg( epointers, buffer, sizeof(buffer) );
+     MESSAGE( "wine: %s (thread %04lx), starting debugger...\n", buffer, GetCurrentThreadId() );
+ 
++#ifdef __i386__
++    if (report_fault( epointers )) return FALSE;
++#endif
++
+     InitializeObjectAttributes( &attr, &nameW, 0, 0, NULL );
+     if (!NtOpenKey( &dbg_key, KEY_READ, &attr ))
+     {

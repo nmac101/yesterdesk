@@ -1,0 +1,34 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] ntdll: winemsiexec.exe gets ProgramVersion too
+
+Purpose: a package's custom actions find the same Windows as its conditions
+(ntdll-program-windows-version, msi-own-helper-program).
+Scope: sessions (`ShellPaths`).
+---
+diff --git a/dlls/ntdll/version.c b/dlls/ntdll/version.c
+--- a/dlls/ntdll/version.c
++++ b/dlls/ntdll/version.c
+@@ -479,19 +479,20 @@ static BOOL parse_win_version( HANDLE hkey, const WCHAR *value )
+  * shell's programs, each with a semicolon after it. */
+ static BOOL is_shell_program( HANDLE hkey, const WCHAR *image )
+ {
+-    static const WCHAR msiexec[] = L"\\msiexec.exe";
++    static const WCHAR * const installers[] = { L"\\msiexec.exe", L"\\winemsiexec.exe" };
+     char buffer[4096 + sizeof(KEY_VALUE_PARTIAL_INFORMATION)];
+     KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
+     UNICODE_STRING valueW;
+     const WCHAR *p, *end;
+-    SIZE_T len = wcslen( image );
++    SIZE_T i, len = wcslen( image );
+     DWORD count;
+ 
+     RtlInitUnicodeString( &valueW, L"ShellPaths" );
+     if (NtQueryValueKey( hkey, &valueW, KeyValuePartialInformation, buffer, sizeof(buffer) - sizeof(WCHAR), &count ))
+         return TRUE;
+     /* It installs the user's programs, whose packages ask for the version. */
+-    if (len >= ARRAY_SIZE(msiexec) - 1 && !wcsicmp( image + len - (ARRAY_SIZE(msiexec) - 1), msiexec )) return FALSE;
++    for (i = 0; i < ARRAY_SIZE(installers); i++)
++        if (len >= wcslen( installers[i] ) && !wcsicmp( image + len - wcslen( installers[i] ), installers[i] )) return FALSE;
+     p = (const WCHAR *)info->Data;
+     ((WCHAR *)info->Data)[info->DataLength / sizeof(WCHAR)] = 0;
+     for ( ; (end = wcschr( p, ';' )); p = end + 1)

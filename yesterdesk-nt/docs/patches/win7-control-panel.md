@@ -743,3 +743,13 @@ Scope: external-shell sessions
 control: `control folders` opens "Folder Options".
 
 Before: nothing opened.
+
+## `samlib-users-and-groups`
+
+Scope: sessions with an account provider
+
+samlib: the users, and the groups of `BUILTIN` with their members, can be listed and changed (`SamEnumerateUsersInDomain`, `SamEnumerateAliasesInDomain`, `SamOpenAlias`, `SamGetMembersInAlias`, `SamQueryInformationAlias`, `SamAddMemberToAlias`, `SamRemoveMemberFromAlias`).
+
+The accounts are those of the account provider (`samlib-win7-account-provider`).
+
+Before: these functions were refused. The logon screen of Windows 7 then showed no users.

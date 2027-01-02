@@ -601,3 +601,52 @@ user32: a Windows 7 message box is at most 276 dialog units wide, on any screen.
 Before: 3/8 of the screen. Text wrapped too early on a screen narrower than 1280 pixels.
 
 Evidence: measured on Windows 7 SP1 on screens 800 to 1920 pixels wide, and with four font sizes.
+
+## `win32u-win7-user-picture-moves`
+
+Scope: `YESTERDESK_NT_SHELL=win7`
+
+win32u: a semi-transparent window is mixed with the background at the place where it is now.
+
+Before: it used the place where it was when it got its image. The Windows 7 Start menu moves its user picture afterwards, so the frame had a rough edge.
+
+Evidence: compared with Windows 7 SP1.
+
+## `msctf-logon-screen`
+
+Scope: every program (no opt-in)
+
+msctf: adds `TF_CreateCategoryMgr`, `TF_InitSystem`, `TF_UninitSystem` and `TF_CreateCicLoadMutex`, which `authui.dll` of Windows 7 (the logon screen) imports.
+
+Not done: the last three do nothing, because there is no language bar.
+
+## `advapi32-logon-screen`
+
+Scope: all programs; the DNS domain, sessions (`YESTERDESK_NT_EXTERNAL_SHELL`)
+
+advapi32: adds what the logon screen of Windows 7 calls.
+
+- `LsaLookupNames` works (it was a stub).
+- `CredProtectW`, `CredUnprotectW` and `CredIsProtectedW` exist. They encrypt nothing and report `CredUnprotected`.
+- `ControlServiceExW`, `QuerySecurityAccessMask` and `SetSecurityAccessMask` are exported.
+- In a session, `LsaQueryInformationPolicy(PolicyDnsDomainInformation)` gives only the name of the computer. With a SID, the password provider shows the form of a domain and no users.
+
+## `ntdll-win7-medium-integrity`
+
+Scope: programs in the Windows 7 session.
+
+ntdll: a token of the type `TokenElevationTypeLimited` has medium integrity.
+
+Before: it had high integrity, which Windows never combines with that type. Internet Explorer 8 ended at its start.
+
+Evidence: `iexplore.exe` starts.
+
+## `ntdll-mui-files-without-lock`
+
+Scope: as `ntdll-mui-files`.
+
+ntdll: the `.mui` file is opened without holding the lock of the list.
+
+Before: a deadlock. Internet Explorer 8 hooks `NtOpenFile`, and its hook waited for the loader, which waited for the lock in another thread.
+
+Evidence: `iexplore.exe` no longer hangs.

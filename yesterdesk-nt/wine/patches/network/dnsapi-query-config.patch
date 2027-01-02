@@ -1,0 +1,64 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] dnsapi: DnsQueryConfigAllocEx, and DnsFlushResolverCache succeeds
+
+Wine before: "ipconfig /all" crashed, and "ipconfig /flushdns" reported a failure.
+Nothing is cached, so nothing has to be cleared.
+Scope: all programs.
+---
+diff --git a/dlls/dnsapi/dnsapi.spec b/dlls/dnsapi/dnsapi.spec
+--- a/dlls/dnsapi/dnsapi.spec
++++ b/dlls/dnsapi/dnsapi.spec
+@@ -129,6 +129,8 @@
+ @ stdcall DnsWriteQuestionToBuffer_W(ptr ptr wstr long long long)
+ @ stub DnsWriteReverseNameStringForIpAddress
+ @ stub GetCurrentTimeInSeconds
++@ stdcall DnsQueryConfigAllocEx(long wstr long)
++@ stdcall DnsFreeConfigStructure(ptr long)
+ @ stdcall DnsQueryConfigDword(long wstr)
+ @ stdcall DnsSetConfigDword(long wstr long)
+ @ stdcall DnsResolverOp(long ptr ptr)
+diff --git a/dlls/dnsapi/main.c b/dlls/dnsapi/main.c
+--- a/dlls/dnsapi/main.c
++++ b/dlls/dnsapi/main.c
+@@ -89,9 +89,11 @@ DNS_STATUS WINAPI DnsAcquireContextHandle_W( DWORD flags, void *cred, HANDLE *co
+  * DnsFlushResolverCache               [DNSAPI.@]
+  *
+  */
+-VOID WINAPI DnsFlushResolverCache(void)
++BOOL WINAPI DnsFlushResolverCache(void)
+ {
+-    FIXME(": stub\n");
++    /* Wine keeps no names: every query goes to the system's resolver */
++    TRACE( "\n" );
++    return TRUE;
+ }
+ 
+ /******************************************************************************
+@@ -247,6 +249,27 @@ DNS_STATUS WINAPI DnsServiceBrowse( PDNS_SERVICE_BROWSE_REQUEST request, PDNS_SE
+ /* yesterdesk-nt: what Windows 7's TCP/IP configuration (tcpipcfg.dll) imports for
+  * its DNS page. */
+ 
++/******************************************************************************
++ * DnsQueryConfigAllocEx              [DNSAPI.@]
++ *
++ * Undocumented. ipconfig asks for the configuration of all adapters (type 0x10003),
++ * for its DNS suffix search list. Without one it leaves the list out.
++ */
++void * WINAPI DnsQueryConfigAllocEx( DWORD type, const WCHAR *adapter, DWORD flags )
++{
++    FIXME( "%#lx %s %#lx: no configuration\n", type, debugstr_w(adapter), flags );
++    SetLastError( ERROR_NOT_SUPPORTED );
++    return NULL;
++}
++
++/******************************************************************************
++ * DnsFreeConfigStructure             [DNSAPI.@]
++ */
++void WINAPI DnsFreeConfigStructure( void *config, DWORD type )
++{
++    if (config) FIXME( "%p %#lx: stub\n", config, type );
++}
++
+ /******************************************************************************
+  * DnsQueryConfigDword                     [DNSAPI.@]
+  */

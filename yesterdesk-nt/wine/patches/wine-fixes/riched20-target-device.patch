@@ -1,0 +1,611 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] riched20: text measured and broken into lines as in Windows
+
+Windows behavior (msftedit of Windows 7 SP1 at 96 DPI; without a target, with
+the screen and with a 600 DPI printer): font sizes, indents, tabs, spacing and
+the line width are rounded to the nearest pixel. EM_SETTARGETDEVICE: a device
+with another resolution breaks the lines by its own text widths, and the text
+keeps the screen's. The space after a word hangs past the margin.
+Wine before: sizes were cut off (Calibri 11 was 14 pixels high, not 15), the
+target device was ignored, and a word that just fitted went to the next line.
+Also: a new zoom no longer keeps old letter widths, and text after a bullet
+lines up with the lines below.
+Evidence: tests/richedit-target.c passes on Windows 7 and here (134 checks).
+Scope: all programs; tabs, the Windows 7 session.
+---
+diff --git a/dlls/riched20/context.c b/dlls/riched20/context.c
+--- a/dlls/riched20/context.c
++++ b/dlls/riched20/context.c
+@@ -35,6 +35,8 @@ void ME_InitContext(ME_Context *c, ME_TextEditor *editor, HDC hDC)
+   } else {
+       c->dpi.cx = c->dpi.cy = 96;
+   }
++  c->zoom_num = editor->nZoomNumerator;
++  c->zoom_den = editor->nZoomDenominator;
+   if (editor->nAvailWidth)
+       c->nAvailWidth = ME_twips2pointsX(c, editor->nAvailWidth);
+   else
+diff --git a/dlls/riched20/editor.c b/dlls/riched20/editor.c
+--- a/dlls/riched20/editor.c
++++ b/dlls/riched20/editor.c
+@@ -116,7 +116,7 @@
+   + EM_SETSEL
+   + EM_SETSCROLLPOS 3.0
+   - EM_SETTABSTOPS 3.0
+-  - EM_SETTARGETDEVICE (partial)
++  + EM_SETTARGETDEVICE
+   + EM_SETTEXTEX 3.0 (proper style?)
+   - EM_SETTEXTMODE 2.0
+   - EM_SETTYPOGRAPHYOPTIONS 3.0
+@@ -3021,6 +3021,7 @@ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
+   ed->pBuffer = ME_MakeText();
+   ed->nZoomNumerator = ed->nZoomDenominator = 0;
+   ed->nAvailWidth = 0; /* wrap to client area */
++  ed->target_dc = NULL;
+   list_init( &ed->style_list );
+ 
+   hdc = ITextHost_TxGetDC( ed->texthost );
+@@ -4410,6 +4411,7 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
+     if (wParam == 0)
+     {
+       BOOL new = (lParam == 0 && (editor->props & TXTBIT_MULTILINE));
++      editor->target_dc = NULL;
+       if (editor->nAvailWidth || editor->bWordWrap != new)
+       {
+         editor->bWordWrap = new;
+@@ -4419,13 +4421,13 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
+     } else {
+       int width = max(0, lParam);
+       if ((editor->props & TXTBIT_MULTILINE) &&
+-          (!editor->bWordWrap || editor->nAvailWidth != width))
++          (!editor->bWordWrap || editor->nAvailWidth != width || editor->target_dc != (HDC)wParam))
+       {
+         editor->nAvailWidth = width;
++        editor->target_dc = (HDC)wParam;
+         editor->bWordWrap = TRUE;
+         ME_RewrapRepaint(editor);
+       }
+-      FIXME("EM_SETTARGETDEVICE doesn't use non-NULL target devices\n");
+     }
+     return TRUE;
+   default:
+diff --git a/dlls/riched20/editor.h b/dlls/riched20/editor.h
+--- a/dlls/riched20/editor.h
++++ b/dlls/riched20/editor.h
+@@ -54,6 +54,7 @@ void ME_DestroyStyle(ME_Style *item);
+ void ME_ReleaseStyle(ME_Style *item);
+ ME_Style *ME_ApplyStyle(ME_TextEditor *ed, ME_Style *sSrc, CHARFORMAT2W *style);
+ void select_style(ME_Context *c, ME_Style *s);
++void ME_LogFontFromStyle(ME_Context *c, LOGFONTW *lf, const ME_Style *s);
+ void ME_InitCharFormat2W(CHARFORMAT2W *pFmt);
+ void ME_SaveTempStyle(ME_TextEditor *editor, ME_Style *style);
+ void ME_ClearTempStyle(ME_TextEditor *editor);
+@@ -148,6 +149,7 @@ ME_Run *run_prev( ME_Run *run );
+ ME_Run *run_prev_all_paras( ME_Run *run );
+ ME_Run *run_split( ME_TextEditor *editor, ME_Cursor *cursor );
+ void ME_UpdateRunFlags(ME_TextEditor *editor, ME_Run *run);
++int tab_width( const ME_Context *c, const ME_Paragraph *para, int x );
+ SIZE ME_GetRunSizeCommon(ME_Context *c, const ME_Paragraph *para, ME_Run *run, int nLen,
+                          int startx, int *pAscent, int *pDescent);
+ void ME_SetCharFormat(ME_TextEditor *editor, ME_Cursor *start, ME_Cursor *end, CHARFORMAT2W *pFmt);
+diff --git a/dlls/riched20/editstr.h b/dlls/riched20/editstr.h
+--- a/dlls/riched20/editstr.h
++++ b/dlls/riched20/editstr.h
+@@ -175,6 +175,7 @@ typedef struct tagME_Run
+   GOFFSET *offsets;
+   int max_clusters;
+   WORD *clusters;
++  int target_width; /* on the target device; valid while wrapping */
+ } ME_Run;
+ 
+ typedef struct tagME_Border
+@@ -398,6 +399,7 @@ typedef struct tagME_TextEditor
+   int nTotalLength, nLastTotalLength;
+   int nTotalWidth, nLastTotalWidth;
+   int nAvailWidth; /* 0 = wrap to client area, else wrap width in twips */
++  HDC target_dc; /* the device that nAvailWidth is for; the program's */
+   int nUDArrowX;
+   int total_rows;
+   int nEventMask;
+@@ -459,6 +461,7 @@ typedef struct tagME_Context
+   POINT pt;
+   RECT rcView;
+   SIZE dpi;
++  int zoom_num, zoom_den; /* 0 = no zoom */
+   int nAvailWidth;
+   ME_Style *current_style;
+   HFONT orig_font;
+diff --git a/dlls/riched20/paint.c b/dlls/riched20/paint.c
+--- a/dlls/riched20/paint.c
++++ b/dlls/riched20/paint.c
+@@ -169,20 +169,21 @@ ME_RewrapRepaint(ME_TextEditor *editor)
+   ME_Repaint(editor);
+ }
+ 
++/* As native: the zoomed resolution is rounded to a whole number, then the result. */
++static int twips_to_pixels( const ME_Context *c, int twips, int dpi )
++{
++  if (c->zoom_num) dpi = MulDiv( dpi, c->zoom_num, c->zoom_den );
++  return MulDiv( twips, dpi, 1440 );
++}
++
+ int ME_twips2pointsX(const ME_Context *c, int x)
+ {
+-  if (c->editor->nZoomNumerator == 0)
+-    return x * c->dpi.cx / 1440;
+-  else
+-    return x * c->dpi.cx * c->editor->nZoomNumerator / 1440 / c->editor->nZoomDenominator;
++  return twips_to_pixels( c, x, c->dpi.cx );
+ }
+ 
+ int ME_twips2pointsY(const ME_Context *c, int y)
+ {
+-  if (c->editor->nZoomNumerator == 0)
+-    return y * c->dpi.cy / 1440;
+-  else
+-    return y * c->dpi.cy * c->editor->nZoomNumerator / 1440 / c->editor->nZoomDenominator;
++  return twips_to_pixels( c, y, c->dpi.cy );
+ }
+ 
+ 
+@@ -1340,8 +1341,15 @@ ME_InvalidateSelection(ME_TextEditor *editor)
+ BOOL
+ ME_SetZoom(ME_TextEditor *editor, int numerator, int denominator)
+ {
++  ME_Style *style;
++
+   /* TODO: Zoom images and objects */
+ 
++  /* The caches hold the widths of the fonts' size before */
++  ScriptFreeCache( &editor->pBuffer->pDefaultStyle->script_cache );
++  LIST_FOR_EACH_ENTRY( style, &editor->style_list, ME_Style, entry )
++    ScriptFreeCache( &style->script_cache );
++
+   if (numerator == 0 && denominator == 0)
+   {
+     editor->nZoomNumerator = editor->nZoomDenominator = 0;
+diff --git a/dlls/riched20/run.c b/dlls/riched20/run.c
+--- a/dlls/riched20/run.c
++++ b/dlls/riched20/run.c
+@@ -563,7 +563,7 @@ int ME_CharFromPointContext(ME_Context *c, int cx, ME_Run *run, BOOL closest, BO
+   {
+     GetTextExtentPoint32W(c->hDC, str, fit, &sz2);
+     GetTextExtentPoint32W(c->hDC, str, fit + 1, &sz3);
+-    if (cx >= (sz2.cx+sz3.cx)/2)
++    if (2 * cx > sz2.cx + sz3.cx)
+       fit = fit + 1;
+   }
+ 
+@@ -665,6 +665,35 @@ int ME_PointFromChar(ME_TextEditor *editor, ME_Run *pRun, int nOffset, BOOL visu
+     return ret;
+ }
+ 
++/* The distance from X, in the context's pixels, to the next tab stop. */
++int tab_width( const ME_Context *c, const ME_Paragraph *para, int x )
++{
++  int pos = 0, i = 0, ppos, shift = 0;
++  const PARAFORMAT2 *pFmt = &para->fmt;
++
++  if (c->editor->bEmulateVersion10 && /* v1.0 - 3.0 */
++      pFmt->dwMask & PFM_TABLE && pFmt->wEffects & PFE_TABLE)
++    /* The horizontal gap shifts the tab positions to leave the gap. */
++    shift = pFmt->dxOffset * 2;
++  do {
++    if (i < pFmt->cTabCount)
++    {
++      /* Only one side of the horizontal gap is needed at the end of
++       * the table row. */
++      if (i == pFmt->cTabCount -1)
++        shift = shift >> 1;
++      pos = shift + (pFmt->rgxTabs[i]&0x00FFFFFF);
++      i++;
++    }
++    else
++    {
++      pos += lDefaultTab - (pos % lDefaultTab);
++    }
++    ppos = ME_twips2pointsX(c, pos);
++  } while (ppos <= x);
++  return ppos - x;
++}
++
+ /******************************************************************************
+  * ME_GetRunSizeCommon
+  * 
+@@ -703,33 +732,7 @@ SIZE ME_GetRunSizeCommon(ME_Context *c, const ME_Paragraph *para, ME_Run *run, i
+ 
+   if (run->nFlags & MERF_TAB)
+   {
+-    int pos = 0, i = 0, ppos, shift = 0;
+-    const PARAFORMAT2 *pFmt = &para->fmt;
+-
+-    if (c->editor->bEmulateVersion10 && /* v1.0 - 3.0 */
+-        pFmt->dwMask & PFM_TABLE && pFmt->wEffects & PFE_TABLE)
+-      /* The horizontal gap shifts the tab positions to leave the gap. */
+-      shift = pFmt->dxOffset * 2;
+-    do {
+-      if (i < pFmt->cTabCount)
+-      {
+-        /* Only one side of the horizontal gap is needed at the end of
+-         * the table row. */
+-        if (i == pFmt->cTabCount -1)
+-          shift = shift >> 1;
+-        pos = shift + (pFmt->rgxTabs[i]&0x00FFFFFF);
+-        i++;
+-      }
+-      else
+-      {
+-        pos += lDefaultTab - (pos % lDefaultTab);
+-      }
+-      ppos = ME_twips2pointsX(c, pos);
+-      if (ppos > startx + run->pt.x) {
+-        size.cx = ppos - startx - run->pt.x;
+-        break;
+-      }
+-    } while(1);
++    size.cx = tab_width( c, para, startx + run->pt.x );
+     size.cy = *pAscent + *pDescent;
+     return size;
+   }
+diff --git a/dlls/riched20/style.c b/dlls/riched20/style.c
+--- a/dlls/riched20/style.c
++++ b/dlls/riched20/style.c
+@@ -299,14 +299,19 @@ void ME_DumpStyleToBuf(CHARFORMAT2W *pFmt, char buf[2048])
+ }
+ 
+ 
+-static void
+-ME_LogFontFromStyle(ME_Context* c, LOGFONTW *lf, const ME_Style *s)
++void
++ME_LogFontFromStyle(ME_Context *c, LOGFONTW *lf, const ME_Style *s)
+ {
++  int height;
++
+   ZeroMemory(lf, sizeof(LOGFONTW));
+   lstrcpyW(lf->lfFaceName, s->fmt.szFaceName);
+ 
+-  lf->lfHeight = ME_twips2pointsY(c, -s->fmt.yHeight);
+-  
++  height = s->fmt.yHeight;
++  if (s->fmt.dwEffects & s->fmt.dwMask & (CFM_SUBSCRIPT|CFM_SUPERSCRIPT))
++    height = height * 2 / 3;
++  lf->lfHeight = ME_twips2pointsY( c, -height );
++
+   lf->lfWeight = FW_NORMAL;
+   if (s->fmt.dwEffects & s->fmt.dwMask & CFM_BOLD)
+     lf->lfWeight = FW_BOLD;
+@@ -320,8 +325,6 @@ ME_LogFontFromStyle(ME_Context* c, LOGFONTW *lf, const ME_Style *s)
+     lf->lfUnderline = 1;
+   if (s->fmt.dwEffects & s->fmt.dwMask & CFM_STRIKEOUT)
+     lf->lfStrikeOut = 1;
+-  if (s->fmt.dwEffects & s->fmt.dwMask & (CFM_SUBSCRIPT|CFM_SUPERSCRIPT))
+-    lf->lfHeight = (lf->lfHeight*2)/3;
+ /*lf.lfQuality = PROOF_QUALITY; */
+   if (s->fmt.dwMask & CFM_FACE)
+     lf->lfPitchAndFamily = s->fmt.bPitchAndFamily;
+diff --git a/dlls/riched20/wrap.c b/dlls/riched20/wrap.c
+--- a/dlls/riched20/wrap.c
++++ b/dlls/riched20/wrap.c
+@@ -47,6 +47,8 @@ typedef struct tagME_WrapContext
+   ME_Paragraph *para;
+   ME_Run *pRowStart;
+   ME_Run *pLastSplittableRun;
++  ME_Context *target; /* the device whose widths break the lines, NULL for the screen's */
++  int target_margin, target_avail; /* the row's, on that device */
+ } ME_WrapContext;
+ 
+ static BOOL get_run_glyph_buffers( ME_Run *run )
+@@ -105,6 +107,46 @@ static HRESULT shape_run( ME_Context *c, ME_Run *run )
+     return hr;
+ }
+ 
++/* The target device measures with a font of its own: select_style() keeps the
++ * screen's metrics in the style. */
++static void select_target_font( ME_Context *target, ME_Style *style )
++{
++    LOGFONTW lf;
++    HFONT old;
++
++    if (target->current_style == style) return;
++    ME_LogFontFromStyle( target, &lf, style );
++    old = SelectObject( target->hDC, CreateFontIndirectW( &lf ) );
++    if (target->orig_font) DeleteObject( old );
++    else target->orig_font = old;
++    target->current_style = style;
++}
++
++/* Where the run starts in its row, on the target device */
++static int run_target_x( const ME_WrapContext *wc, const ME_Run *run )
++{
++    ME_Run *prev;
++    int x = 0;
++
++    for (prev = wc->pRowStart; prev && prev != run; prev = run_next( prev )) x += prev->target_width;
++    return x;
++}
++
++static int calc_target_width( ME_WrapContext *wc, ME_Run *run )
++{
++    ME_Context *target = wc->target;
++    SIZE size;
++
++    if (run->nFlags & (MERF_HIDDEN | MERF_ENDPARA)) return 0;
++    if (run->nFlags & MERF_TAB)
++        return tab_width( target, wc->para, wc->target_margin + run_target_x( wc, run ) );
++    if (run->nFlags & MERF_GRAPHICS)
++        return MulDiv( run->nWidth, target->dpi.cx, ME_twips2pointsX( wc->context, 1440 ) );
++    select_target_font( target, run->style );
++    GetTextExtentPoint32W( target->hDC, get_text( run, 0 ), run->len, &size );
++    return size.cx;
++}
++
+ /******************************************************************************
+  * calc_run_extent
+  *
+@@ -112,14 +154,17 @@ static HRESULT shape_run( ME_Context *c, ME_Run *run )
+  * is calculated based on whole row's ascent and descent anyway, so no need
+  * to use it here.
+  */
+-static void calc_run_extent(ME_Context *c, const ME_Paragraph *para, int startx, ME_Run *run)
++static void calc_run_extent( ME_WrapContext *wc, ME_Run *run )
+ {
+     if (run->nFlags & MERF_HIDDEN) run->nWidth = 0;
+     else
+     {
+-        SIZE size = ME_GetRunSizeCommon( c, para, run, run->len, startx, &run->nAscent, &run->nDescent );
++        SIZE size = ME_GetRunSizeCommon( wc->context, wc->para, run, run->len,
++                                         wc->nRow ? wc->nLeftMargin : wc->nFirstMargin,
++                                         &run->nAscent, &run->nDescent );
+         run->nWidth = size.cx;
+     }
++    if (wc->target) run->target_width = calc_target_width( wc, run );
+ }
+ 
+ /******************************************************************************
+@@ -147,7 +192,7 @@ static ME_Run *split_run_extents( ME_WrapContext *wc, ME_Run *run, int nVChar )
+ 
+   shape_run( wc->context, run );
+   shape_run( wc->context, run2 );
+-  calc_run_extent(wc->context, wc->para, wc->nRow ? wc->nLeftMargin : wc->nFirstMargin, run);
++  calc_run_extent( wc, run );
+ 
+   run2->pt.x = run->pt.x + run->nWidth;
+   run2->pt.y = run->pt.y;
+@@ -168,10 +213,48 @@ static ME_Run *split_run_extents( ME_WrapContext *wc, ME_Run *run, int nVChar )
+  * pixel horizontal position. This version rounds left (ie. if the second
+  * character is at pixel position 8, then for cx=0..7 it returns 0).
+  */
+-static int find_split_point( ME_Context *c, int cx, ME_Run *run )
++static int find_split_point( ME_WrapContext *wc, int cx, ME_Run *run )
+ {
+     if (!run->len || cx <= 0) return 0;
+-    return ME_CharFromPointContext( c, cx, run, FALSE, FALSE );
++    if (wc->target && !(run->nFlags & (MERF_GRAPHICS | MERF_TAB | MERF_ENDCELL)))
++    {
++        SIZE size;
++        int fit = 0;
++
++        select_target_font( wc->target, run->style );
++        GetTextExtentExPointW( wc->target->hDC, get_text( run, 0 ), run->len, cx, &fit, NULL, &size );
++        return fit;
++    }
++    return ME_CharFromPointContext( wc->context, cx, run, FALSE, FALSE );
++}
++
++/* From the number or bullet to the text; without a tab of its own, the
++ * text lines up with the rows below. */
++static int numbering_tab( const ME_Paragraph *para )
++{
++    return para->fmt.wNumberingTab ? para->fmt.wNumberingTab : para->fmt.dxOffset;
++}
++
++static void begin_target_row( ME_WrapContext *wc )
++{
++    const PARAFORMAT2 *fmt = &wc->para->fmt;
++    ME_Context *target = wc->target;
++    int indent = fmt->dxStartIndent, screen_dpi = ME_twips2pointsX( wc->context, 1440 );
++
++    if (para_cell( wc->para ))  /* as wide as on the screen */
++    {
++        wc->target_margin = MulDiv( wc->nRow ? wc->nLeftMargin : wc->nFirstMargin, target->dpi.cx, screen_dpi );
++        wc->target_avail = MulDiv( wc->nAvailWidth, target->dpi.cx, screen_dpi );
++        return;
++    }
++    if (wc->nRow) wc->target_margin = ME_twips2pointsX( target, indent + fmt->dxOffset );
++    else if (fmt->wNumbering)
++        wc->target_margin = max( ME_twips2pointsX( target, indent + numbering_tab( wc->para ) ),
++                                 ME_twips2pointsX( target, indent ) +
++                                 MulDiv( wc->para->para_num.width, target->dpi.cx, screen_dpi ));
++    else wc->target_margin = ME_twips2pointsX( target, indent );
++    wc->target_margin = max( wc->target_margin, 0 );
++    wc->target_avail = target->nAvailWidth - wc->target_margin - ME_twips2pointsX( target, fmt->dxRightIndent );
+ }
+ 
+ static ME_Row *row_create( int height, int baseline, int width )
+@@ -223,6 +306,7 @@ static void ME_BeginRow(ME_WrapContext *wc)
+   else
+     wc->nAvailWidth = wc->context->nAvailWidth
+         - (wc->nRow ? wc->nLeftMargin : wc->nFirstMargin) - wc->nRightMargin;
++  if (wc->target) begin_target_row( wc );
+ 
+   wc->pt.x = wc->context->pt.x;
+   if (wc->context->editor->bEmulateVersion10 && /* v1.0 - 3.0 */
+@@ -304,7 +388,7 @@ static void apply_line_spacing( ME_WrapContext *wc, int *ascent, int *descent )
+         break;
+     case 3:
+     case 4:
+-        spacing = (ME_twips2pointsY( wc->context, 2 * fmt->dyLineSpacing ) + 1) / 2;  /* rounded */
++        spacing = ME_twips2pointsY( wc->context, fmt->dyLineSpacing );
+         if (spacing > height || (fmt->bLineSpacingRule == 4 && spacing > 0))
+             *ascent += spacing - height;
+         break;
+@@ -423,8 +507,7 @@ static void ME_WrapSizeRun( ME_WrapContext *wc, ME_Run *run )
+ 
+   ME_UpdateRunFlags( wc->context->editor, run );
+ 
+-  calc_run_extent( wc->context, wc->para,
+-                   wc->nRow ? wc->nLeftMargin : wc->nFirstMargin, run );
++  calc_run_extent( wc, run );
+ }
+ 
+ 
+@@ -583,16 +666,23 @@ static ME_Run *ME_SplitByBacktracking( ME_WrapContext *wc, ME_Run *run, int loc
+ {
+   ME_Run *new_run;
+   int i, idesp, len;
++  BOOL at_white;
+ 
+-  idesp = i = find_split_point( wc->context, loc, run );
++  idesp = i = find_split_point( wc, loc, run );
+   len = run->len;
+   assert( len > 0 );
+   assert( i < len );
+   if ((new_run = split_ideographic( wc, run, i ))) return new_run;
++  at_white = ME_IsWSpace( *get_text( run, i ) );  /* all before it fits */
++  if (!i && at_white && run != wc->pRowStart)
++  {
++    wc->bOverflown = TRUE;
++    return run;
++  }
+   if (i)
+   {
+     /* don't split words */
+-    i = reverse_find_whitespace( get_text( run, 0 ), i );
++    if (!at_white) i = reverse_find_whitespace( get_text( run, 0 ), i );
+     new_run = ME_MaximizeSplit(wc, run, i);
+     if (new_run) return new_run;
+   }
+@@ -655,7 +745,7 @@ static ME_Run *ME_SplitByBacktracking( ME_WrapContext *wc, ME_Run *run, int loc
+ static ME_Run *ME_WrapHandleRun( ME_WrapContext *wc, ME_Run *run )
+ {
+   ME_Run *new_run;
+-  int len;
++  int len, loc;
+ 
+   if (!wc->pRowStart) wc->pRowStart = run;
+   run->pt.x = wc->pt.x;
+@@ -685,8 +775,7 @@ static ME_Run *ME_WrapHandleRun( ME_WrapContext *wc, ME_Run *run )
+         ME_Run *new_run;
+         wc->bOverflown = FALSE;
+         new_run = split_run_extents( wc, run, black );
+-        calc_run_extent( wc->context, wc->para,
+-                         wc->nRow ? wc->nLeftMargin : wc->nFirstMargin, run );
++        calc_run_extent( wc, run );
+         ME_InsertRowStart( wc, run );
+         return new_run;
+       }
+@@ -703,10 +792,10 @@ static ME_Run *ME_WrapHandleRun( ME_WrapContext *wc, ME_Run *run )
+   }
+ 
+   /* will current run fit? */
+-  if (wc->bWordWrap &&
+-      wc->pt.x + run->nWidth - wc->context->pt.x > wc->nAvailWidth)
++  if (wc->target) loc = wc->target_avail - run_target_x( wc, run );
++  else loc = wc->context->pt.x + wc->nAvailWidth - wc->pt.x;
++  if (wc->bWordWrap && (wc->target ? run->target_width : run->nWidth) > loc)
+   {
+-    int loc = wc->context->pt.x + wc->nAvailWidth - wc->pt.x;
+     /* total white run or end para */
+     if (run->nFlags & (MERF_WHITESPACE | MERF_ENDPARA)) {
+       /* let the overflow logic handle it */
+@@ -911,16 +1000,24 @@ static HRESULT shape_para( ME_Context *c, ME_Paragraph *para )
+  * with GDI, which links fonts. */
+ static BOOL shape_paragraph( ME_Context *c, ME_Paragraph *para )
+ {
+-    int len = para->text->nLen;
++    const WCHAR *text = para->text->szData;
++    int i, start, len = para->text->nLen;
+ 
+     if (c->editor->password_char) return FALSE;
+     if (yesterdesk_nt_shell() != YESTERDESK_NT_SHELL_WIN7) return TRUE;
+     /* The paragraph's end (a control character, complex for Uniscribe) */
+-    while (len && (para->text->szData[len - 1] == '\r' || para->text->szData[len - 1] == '\n')) len--;
+-    return ScriptIsComplex( para->text->szData, len, SIC_COMPLEX ) == S_OK;
++    while (len && (text[len - 1] == '\r' || text[len - 1] == '\n')) len--;
++    /* Tabs are complex for it too, but are runs of their own here */
++    for (i = start = 0; i <= len; i++)
++    {
++        if (i < len && text[i] != '\t') continue;
++        if (ScriptIsComplex( text + start, i - start, SIC_COMPLEX ) == S_OK) return TRUE;
++        start = i + 1;
++    }
++    return FALSE;
+ }
+ 
+-static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Paragraph *para )
++static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Context *target, ME_Paragraph *para )
+ {
+   ME_Run *run;
+   ME_WrapContext wc;
+@@ -949,6 +1046,7 @@ static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Parag
+   }
+ 
+   wc.context = c;
++  wc.target = target;
+   wc.para = para;
+   wc.style = NULL;
+   wc.nParaNumOffset = 0;
+@@ -964,9 +1062,8 @@ static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Parag
+     if (para->fmt.wNumbering)
+     {
+         wc.nParaNumOffset = wc.nFirstMargin;
+-        dxStartIndent = max( ME_twips2pointsX(c, para->fmt.wNumberingTab),
+-                             para->para_num.width );
+-        wc.nFirstMargin += dxStartIndent;
++        wc.nFirstMargin = max( ME_twips2pointsX( c, dxStartIndent + numbering_tab( para ) ),
++                               wc.nParaNumOffset + para->para_num.width );
+     }
+     wc.nRightMargin = ME_twips2pointsX( c, para->fmt.dxRightIndent );
+ 
+@@ -1129,17 +1226,33 @@ static void adjust_para_y( ME_Paragraph *para, ME_Context *c, struct repaint_ran
+     }
+ }
+ 
++/* A target device of another resolution than the screen's breaks the lines by
++ * its own text widths, without the zoom. The text itself keeps the screen's. */
++static BOOL init_target_context( ME_Context *target, const ME_Context *c )
++{
++  ME_TextEditor *editor = c->editor;
++
++  if (!editor->target_dc || !editor->nAvailWidth || editor->password_char) return FALSE;
++  ME_InitContext( target, editor, editor->target_dc );
++  if (!target->dpi.cx || target->dpi.cx == c->dpi.cx) return FALSE;  /* 0: the program deleted it */
++  target->zoom_num = target->zoom_den = 0;
++  target->nAvailWidth = ME_twips2pointsX( target, editor->nAvailWidth );
++  return TRUE;
++}
++
+ BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
+ {
+   ME_Paragraph *para, *next;
+   struct wine_rb_entry *entry, *next_entry = NULL;
+-  ME_Context c;
++  ME_Context c, target;
++  BOOL has_target;
+   int totalWidth = editor->nTotalWidth, prev_width;
+   struct repaint_range repaint = { NULL, NULL };
+ 
+   if (!editor->marked_paras.root) return FALSE;
+ 
+   ME_InitContext( &c, editor, hdc );
++  has_target = init_target_context( &target, &c );
+ 
+   entry = rb_head( editor->marked_paras.root );
+   while (entry)
+@@ -1158,7 +1271,7 @@ BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
+ 
+     c.pt = para->pt;
+     prev_width = para->nWidth;
+-    ME_WrapTextParagraph( editor, &c, para );
++    ME_WrapTextParagraph( editor, &c, has_target ? &target : NULL, para );
+     if (prev_width == totalWidth && para->nWidth < totalWidth)
+       totalWidth = get_total_width(editor);
+     else
+@@ -1194,6 +1307,7 @@ BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
+   editor->nTotalWidth = totalWidth;
+ 
+   ME_DestroyContext(&c);
++  if (has_target && target.orig_font) DeleteObject( SelectObject( target.hDC, target.orig_font ) );
+ 
+   if (invalidate && (repaint.start || editor->nTotalLength < editor->nLastTotalLength))
+     para_range_invalidate( editor, repaint.start, repaint.end);

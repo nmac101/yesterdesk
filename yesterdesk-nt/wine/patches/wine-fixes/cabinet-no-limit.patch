@@ -1,0 +1,20 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] cabinet: size 0 is no limit
+
+Windows behavior: 0 for the size of a cabinet or folder means no limit.
+Evidence: makecab.exe of Windows XP.
+Scope: all programs.
+---
+diff --git a/dlls/cabinet/fci.c b/dlls/cabinet/fci.c
+--- a/dlls/cabinet/fci.c
++++ b/dlls/cabinet/fci.c
+@@ -1042,6 +1042,9 @@ HFCI __cdecl FCICreate(
+   p_fci_internal->delete = pfndelete;
+   p_fci_internal->gettemp = pfnfcigtf;
+   p_fci_internal->ccab = *pccab;
++  /* Windows XP's makecab gives 0 for a cabinet and a folder without a limit */
++  if (!p_fci_internal->ccab.cb) p_fci_internal->ccab.cb = 0x7fffffff;
++  if (!p_fci_internal->ccab.cbFolderThresh) p_fci_internal->ccab.cbFolderThresh = 0x7fffffff;
+   p_fci_internal->pccab = pccab;
+   p_fci_internal->pv = pv;
+   p_fci_internal->data.handle = -1;

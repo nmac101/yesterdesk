@@ -1,0 +1,20 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] wine.inf: the Server service starts by itself
+
+Purpose: "Share with" in the Windows 7 Explorer.
+Windows behavior: LanmanServer starts with the system. ntshrui.dll shows its
+menus only if the service runs.
+Scope: all programs.
+---
+diff --git a/loader/wine.inf.in b/loader/wine.inf.in
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -1094,7 +1094,7 @@ Description="Lanman Server"
+ DisplayName="Lanman Server"
+ ServiceBinary="%11%\svchost.exe -k netsvcs"
+ ServiceType=32
+-StartType=3
++StartType=2
+ ErrorControl=1
+ 
+ [LanmanServerServiceKeys]

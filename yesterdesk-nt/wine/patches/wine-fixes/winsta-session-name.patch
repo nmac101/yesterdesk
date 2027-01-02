@@ -1,0 +1,51 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] winsta: WinStationNameFromLogonIdW
+
+Purpose: tasklist.exe of Windows.
+Scope: all programs.
+---
+diff --git a/dlls/winsta/main.c b/dlls/winsta/main.c
+--- a/dlls/winsta/main.c
++++ b/dlls/winsta/main.c
+@@ -256,6 +256,29 @@ BOOLEAN WINAPI WinStationEnumerateW( HANDLE server, PSESSIONIDW *sessionids, ULO
+     return FALSE;
+ }
+ 
++/* yesterdesk-nt: a session's name, for Windows 7's tasklist. The services have a
++ * session of their own from Windows Vista on. */
++BOOLEAN WINAPI WinStationNameFromLogonIdW( HANDLE server, ULONG id, WCHAR *name )
++{
++    DWORD console;
++
++    TRACE( "%p %lu %p\n", server, id, name );
++    if (!name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!ProcessIdToSessionId( GetCurrentProcessId(), &console )) return FALSE;
++    if (id == console || id == ~0u) lstrcpyW( name, L"Console" );
++    else if (!id) lstrcpyW( name, L"Services" );
++    else
++    {
++        SetLastError( ERROR_CTX_WINSTATION_NOT_FOUND );
++        return FALSE;
++    }
++    return TRUE;
++}
++
+ /* TS_COUNTER, as System Informer's phnt (winsta.h) has it. */
+ typedef struct
+ {
+diff --git a/dlls/winsta/winsta.spec b/dlls/winsta/winsta.spec
+--- a/dlls/winsta/winsta.spec
++++ b/dlls/winsta/winsta.spec
+@@ -45,7 +45,7 @@
+ @ stub WinStationIsHelpAssistantSession
+ @ stdcall WinStationIsSessionRemoteable(long long ptr)
+ @ stub WinStationNameFromLogonIdA
+-@ stub WinStationNameFromLogonIdW
++@ stdcall WinStationNameFromLogonIdW(ptr long ptr)
+ @ stub WinStationNtsdDebug
+ @ stub WinStationOpenServerA
+ @ stub WinStationOpenServerW

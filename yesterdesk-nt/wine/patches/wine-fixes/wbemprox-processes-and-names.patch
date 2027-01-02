@@ -1,0 +1,372 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] wbemprox: more of Win32_Process, and names of Windows
+
+Wine before: Win32_Process had no CSName, times, SessionId, WorkingSetSize and no
+Terminate. System Information showed "The Wine Project" and similar names.
+Evidence: tasklist, taskkill and System Information.
+Scope: all programs.
+---
+diff --git a/dlls/wbemprox/builtin.c b/dlls/wbemprox/builtin.c
+--- a/dlls/wbemprox/builtin.c
++++ b/dlls/wbemprox/builtin.c
+@@ -42,6 +42,7 @@
+ #include "ntddstor.h"
+ #include "setupapi.h"
+ #include "devguid.h"
++#include "psapi.h"
+ 
+ #include "wine/debug.h"
+ #include "wbemprox_private.h"
+@@ -82,7 +83,7 @@ static const struct column col_bios[] =
+     { L"Status",                         CIM_STRING },
+     { L"SystemBiosMajorVersion",         CIM_UINT8 },
+     { L"SystemBiosMinorVersion",         CIM_UINT8 },
+-    { L"Version",                        CIM_STRING|COL_FLAG_KEY },
++    { L"Version",                        CIM_STRING|COL_FLAG_KEY|COL_FLAG_DYNAMIC },
+ };
+ static const struct column col_cache_memory[] =
+ {
+@@ -384,7 +385,7 @@ static const struct column col_pnpentity[] =
+     { L"Caption",              CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"ClassGuid",            CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"DeviceId",             CIM_STRING|COL_FLAG_DYNAMIC },
+-    { L"Manufacturer",         CIM_STRING },
++    { L"Manufacturer",         CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Name",                 CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Service",              CIM_STRING|COL_FLAG_DYNAMIC },
+ };
+@@ -402,19 +403,24 @@ static const struct column col_printer[] =
+ };
+ static const struct column col_process[] =
+ {
++    { L"CSName",          CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Caption",         CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"CommandLine",     CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Description",     CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"ExecutablePath",  CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Handle",          CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
++    { L"KernelModeTime",  CIM_UINT64 },
+     { L"Name",            CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"ParentProcessID", CIM_UINT32 },
+     { L"ProcessID",       CIM_UINT32 },
++    { L"SessionId",       CIM_UINT32 },
+     { L"ThreadCount",     CIM_UINT32 },
++    { L"UserModeTime",    CIM_UINT64 },
+     { L"WorkingSetSize",  CIM_UINT64 },
+     /* methods */
+     { L"Create",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+     { L"GetOwner",        CIM_FLAG_ARRAY|COL_FLAG_METHOD },
++    { L"Terminate",       CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+ };
+ static const struct column col_processor[] =
+ {
+@@ -987,19 +993,24 @@ struct record_printer
+ };
+ struct record_process
+ {
++    const WCHAR *csname;
+     const WCHAR *caption;
+     const WCHAR *commandline;
+     const WCHAR *description;
+     const WCHAR *executablepath;
+     const WCHAR *handle;
++    UINT64       kernelmodetime;
+     const WCHAR *name;
+     UINT32       pprocess_id;
+     UINT32       process_id;
++    UINT32       session_id;
+     UINT32       thread_count;
++    UINT64       usermodetime;
+     UINT64       workingsetsize;
+     /* methods */
+     class_method *create;
+     class_method *get_owner;
++    class_method *terminate;
+ };
+ struct record_processor
+ {
+@@ -1280,6 +1291,8 @@ static const struct record_param data_param[] =
+     { L"Win32_Process", L"GetOwner", -1, L"ReturnValue", CIM_UINT32 },
+     { L"Win32_Process", L"GetOwner", -1, L"User", CIM_STRING },
+     { L"Win32_Process", L"GetOwner", -1, L"Domain", CIM_STRING },
++    { L"Win32_Process", L"Terminate", 1, L"Reason", CIM_UINT32 },
++    { L"Win32_Process", L"Terminate", -1, L"ReturnValue", CIM_UINT32 },
+     { L"Win32_Service", L"PauseService", -1, L"ReturnValue", CIM_UINT32 },
+     { L"Win32_Service", L"ResumeService", -1, L"ReturnValue", CIM_UINT32 },
+     { L"Win32_Service", L"StartService", -1, L"ReturnValue", CIM_UINT32 },
+@@ -1659,7 +1672,7 @@ static UINT16 get_bios_smbiosminorversion( const char *buf, UINT len )
+ static WCHAR *get_bios_manufacturer( const char *buf, UINT len )
+ {
+     WCHAR *ret = get_smbios_string( SMBIOS_TYPE_BIOS, 0, offsetof(struct smbios_bios, vendor), buf, len );
+-    if (!ret) return wcsdup( L"The Wine Project" );
++    if (!ret) return wcsdup( L"Unknown" );
+     return ret;
+ }
+ 
+@@ -1705,7 +1718,7 @@ static WCHAR *get_bios_releasedate( const char *buf, UINT len )
+ static WCHAR *get_bios_smbiosbiosversion( const char *buf, UINT len )
+ {
+     WCHAR *ret = get_smbios_string( SMBIOS_TYPE_BIOS, 0, offsetof(struct smbios_bios, version), buf, len );
+-    if (!ret) return wcsdup( L"Wine" );
++    if (!ret) return wcsdup( L"Unknown" );
+     return ret;
+ }
+ 
+@@ -1784,7 +1797,7 @@ static enum fill_status fill_bios( struct table *table, const struct expr *cond
+     rec->status                 = L"OK";
+     rec->systembiosmajorversion = get_bios_system_bios_major_release( buf, len );
+     rec->systembiosminorversion = get_bios_system_bios_minor_release( buf, len );
+-    rec->version                = L"WINE   - 1";
++    rec->version                = get_bios_smbiosbiosversion( buf, len );
+     if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+     else row++;
+ 
+@@ -1881,7 +1894,7 @@ static enum fill_status fill_cdromdrive( struct table *table, const struct expr
+             swprintf( drive, ARRAY_SIZE( drive ), L"%c:", 'A' + i );
+             rec->drive        = wcsdup( drive );
+             rec->mediatype    = L"CR-ROM";
+-            rec->name         = L"Wine CD_ROM ATA Device";
++            rec->name         = L"CD-ROM Drive";
+             rec->pnpdevice_id = L"IDE\\CDROMWINE_CD-ROM_____________________________1.0_____\\5&3A2A5854&0&1.0.0";
+             if (!match_row( table, row, cond, &status ))
+             {
+@@ -1994,14 +2007,14 @@ static WCHAR *get_username(void)
+ static WCHAR *get_compsysproduct_name( const char *buf, UINT len )
+ {
+     WCHAR *ret = get_smbios_string( SMBIOS_TYPE_SYSTEM, 0, offsetof(struct smbios_system, product), buf, len );
+-    if (!ret) return wcsdup( L"Wine" );
++    if (!ret) return wcsdup( L"Unknown" );
+     return ret;
+ }
+ 
+ static WCHAR *get_compsysproduct_vendor( const char *buf, UINT len )
+ {
+     WCHAR *ret = get_smbios_string( SMBIOS_TYPE_SYSTEM, 0, offsetof(struct smbios_system, vendor), buf, len );
+-    if (!ret) return wcsdup( L"The Wine Project" );
++    if (!ret) return wcsdup( L"Unknown" );
+     return ret;
+ }
+ 
+@@ -2687,14 +2700,14 @@ static enum fill_status fill_diskdrive( struct table *table, const struct expr *
+             if (!resize_table( table, row + 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
+ 
+             rec = (struct record_diskdrive *)(table->data + offset);
+-            rec->caption       = L"Wine Disk Drive";
++            rec->caption       = L"Disk drive";
+             swprintf( device_id, ARRAY_SIZE( device_id ), fmtW, index );
+             rec->device_id     = wcsdup( device_id );
+             rec->index         = index++;
+             rec->interfacetype = L"IDE";
+             rec->manufacturer  = L"(Standard disk drives)";
+             rec->mediatype     = (type == DRIVE_FIXED) ? L"Fixed hard disk" : L"Removable media";
+-            rec->model         = L"Wine Disk Drive";
++            rec->model         = L"Disk drive";
+             rec->pnpdevice_id  = L"IDE\\Disk\\VEN_WINE";
+             rec->serialnumber  = get_diskdrive_serialnumber( root[0] );
+             get_freespace( root, &size );
+@@ -3253,7 +3266,7 @@ static enum fill_status fill_networkadapter( struct table *table, const struct e
+         rec->index                = aa->IfIndex;
+         rec->interface_index      = aa->IfIndex;
+         rec->mac_address          = get_mac_address( aa->PhysicalAddress, aa->PhysicalAddressLength );
+-        rec->manufacturer         = L"The Wine Project";
++        rec->manufacturer         = L"Microsoft";
+         rec->name                 = wcsdup( aa->FriendlyName );
+         rec->netenabled           = connection_status ? -1 : 0;
+         rec->netconnection_status = connection_status;
+@@ -3512,7 +3525,7 @@ static enum fill_status fill_physicalmemory( struct table *table, const struct e
+     rec->devicelocator        = L"DIMM 0";
+     rec->formfactor           = 8; /* DIMM */
+     rec->memorytype           = 9; /* RAM */
+-    rec->manufacturer         = L"Wine";
++    rec->manufacturer         = L"Unknown";
+     rec->partnumber           = L"";
+     rec->serial               = L"";
+     rec->speed                = 3200;
+@@ -3606,7 +3619,8 @@ static struct record_pnpentity *get_pnp_entities( UINT *count )
+                             ret[i].caption = get_reg_value( key_instance, L"DeviceDesc" );
+                             ret[i].class_guid = wcslwr( get_reg_value( key_instance, L"ClassGUID" ) );
+                             ret[i].device_id = wcsupr( build_pnp_device_id( class, product, instance ) );
+-                            ret[i].manufacturer = L"The Wine Project";
++                            if (!(ret[i].manufacturer = get_reg_value( key_instance, L"Mfg" )))
++                                ret[i].manufacturer = wcsdup( L"(Standard system devices)" );
+                             ret[i].name = get_reg_value( key_instance, L"DeviceDesc" );
+                             ret[i].service = get_reg_value( key_instance, L"Service" );
+                             RegCloseKey( key_instance );
+@@ -3620,6 +3634,7 @@ static struct record_pnpentity *get_pnp_entities( UINT *count )
+                                     {
+                                         free( (void *)ret[i].caption );
+                                         free( (void *)ret[i].class_guid );
++                                        free( (void *)ret[i].manufacturer );
+                                         free( (void *)ret[i].device_id );
+                                         free( (void *)ret[i].name );
+                                         free( (void *)ret[i].service );
+@@ -3766,6 +3781,24 @@ static WCHAR *get_executablepath( DWORD process_id )
+     return executable_path;
+ }
+ 
++static void fill_process_usage( struct record_process *rec )
++{
++    HANDLE process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, rec->process_id );
++    FILETIME created, exited, kernel, user;
++    PROCESS_MEMORY_COUNTERS memory;
++    DWORD session;
++
++    rec->session_id = ProcessIdToSessionId( rec->process_id, &session ) ? session : 0;
++    if (!process) return;
++    if (GetProcessTimes( process, &created, &exited, &kernel, &user ))
++    {
++        rec->kernelmodetime = ((UINT64)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime;
++        rec->usermodetime   = ((UINT64)user.dwHighDateTime << 32) | user.dwLowDateTime;
++    }
++    if (GetProcessMemoryInfo( process, &memory, sizeof(memory) )) rec->workingsetsize = memory.WorkingSetSize;
++    CloseHandle( process );
++}
++
+ static enum fill_status fill_process( struct table *table, const struct expr *cond )
+ {
+     WCHAR handle[11];
+@@ -3791,6 +3824,7 @@ static enum fill_status fill_process( struct table *table, const struct expr *co
+         }
+ 
+         rec = (struct record_process *)(table->data + offset);
++        rec->csname         = get_computername();
+         rec->caption        = wcsdup( entry.szExeFile );
+         rec->commandline    = get_cmdline( entry.th32ProcessID );
+         rec->description    = wcsdup( entry.szExeFile );
+@@ -3801,9 +3835,11 @@ static enum fill_status fill_process( struct table *table, const struct expr *co
+         rec->process_id     = entry.th32ProcessID;
+         rec->pprocess_id    = entry.th32ParentProcessID;
+         rec->thread_count   = entry.cntThreads;
++        fill_process_usage( rec );
+         /* methods */
+         rec->create         = process_create;
+         rec->get_owner      = process_get_owner;
++        rec->terminate      = process_terminate;
+         if (!match_row( table, row, cond, &status ))
+         {
+             free_row_values( table, row );
+@@ -4268,7 +4304,7 @@ static enum fill_status fill_operatingsystem( struct table *table, const struct
+     rec->lastbootuptime         = get_lastbootuptime();
+     rec->localdatetime          = get_localdatetime();
+     rec->locale                 = get_locale();
+-    rec->manufacturer           = L"The Wine Project";
++    rec->manufacturer           = L"Microsoft Corporation";
+     rec->name                   = get_osname( rec->caption );
+     rec->operatingsystemsku     = get_operatingsystemsku();
+     rec->organization           = get_organization();
+@@ -4602,7 +4638,7 @@ static enum fill_status fill_sid( struct table *table, const struct expr *cond )
+ static WCHAR *get_systemenclosure_manufacturer( const char *buf, UINT len )
+ {
+     WCHAR *ret = get_smbios_string( SMBIOS_TYPE_CHASSIS, 0, offsetof(struct smbios_chassis, vendor), buf, len );
+-    if (!ret) return wcsdup( L"Wine" );
++    if (!ret) return wcsdup( L"Unknown" );
+     return ret;
+ }
+ 
+@@ -4968,12 +5004,12 @@ static enum fill_status fill_sounddevice( struct table *table, const struct expr
+     if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
+ 
+     rec = (struct record_sounddevice *)table->data;
+-    rec->caption = L"Wine Audio Device";
++    rec->caption = L"High Definition Audio Device";
+     rec->deviceid = L"HDAUDIO\\FUNC_01&VEN_0000&DEV_0000&SUBSYS_00000000&REV_0000\\0&DEADBEEF&0&DEAD";
+-    rec->manufacturer = L"The Wine Project";
+-    rec->name = L"Wine Audio Device";
++    rec->manufacturer = L"Microsoft";
++    rec->name = L"High Definition Audio Device";
+     rec->pnpdeviceid = rec->deviceid;
+-    rec->productname = L"Wine Audio Device";
++    rec->productname = L"High Definition Audio Device";
+     rec->status = L"OK";
+     rec->statusinfo = 3;
+     if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+@@ -5084,11 +5120,11 @@ static enum fill_status fill_msft_phys_disk( struct table *table, const struct e
+             swprintf( device_id, ARRAY_SIZE( device_id ), L"%d", index );
+             rec->device_id              = wcsdup( device_id );
+             rec->firmware_version       = L"1234";
+-            rec->friendly_name          = L"Wine disk";
++            rec->friendly_name          = L"Disk drive";
+             rec->health_status          = 0; /* Healthy */
+             rec->logical_sector_size    = 512;
+             rec->media_type             = 4; /* SSD */
+-            rec->model                  = wcsdup( L"Wine disk" );
++            rec->model                  = wcsdup( L"Disk drive" );
+             rec->operational_status     = dup_array( &operational_status_array );
+             rec->physical_location      = L"Integrated : Bus 0 : Device 0 : Function 0 : Adapter 0 : Port 0";
+             rec->physical_sector_size   = 4096;
+diff --git a/dlls/wbemprox/process.c b/dlls/wbemprox/process.c
+--- a/dlls/wbemprox/process.c
++++ b/dlls/wbemprox/process.c
+@@ -220,3 +220,61 @@ done:
+     TRACE( "ret %#lx\n", ret );
+     return ret;
+ }
++
++HRESULT process_terminate( IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out )
++{
++    IWbemClassObject *sig, *out_params = NULL;
++    VARIANT handle, reason, retval;
++    HANDLE process;
++    UINT error;
++    HRESULT hr;
++
++    TRACE( "%p, %p, %p, %p\n", obj, context, in, out );
++
++    if ((hr = IWbemClassObject_Get( obj, L"Handle", 0, &handle, NULL, NULL ))) return hr;
++    if (V_VT( &handle ) != VT_BSTR)
++    {
++        VariantClear( &handle );
++        return WBEM_E_INVALID_METHOD_PARAMETERS;
++    }
++    if ((hr = create_signature( WBEMPROX_NAMESPACE_CIMV2, L"Win32_Process", L"Terminate", PARAM_OUT, &sig )))
++    {
++        VariantClear( &handle );
++        return hr;
++    }
++    if (out && (hr = IWbemClassObject_SpawnInstance( sig, 0, &out_params ))) goto done;
++
++    /* the exit code */
++    VariantInit( &reason );
++    if (!in || IWbemClassObject_Get( in, L"Reason", 0, &reason, NULL, NULL ) || VariantChangeType( &reason, &reason, 0, VT_UI4 ))
++    {
++        VariantClear( &reason );
++        V_UI4( &reason ) = 0;
++    }
++    error = 0;
++    if (!(process = OpenProcess( PROCESS_TERMINATE, FALSE, wcstoul( V_BSTR( &handle ), NULL, 10 ) )) ||
++        !TerminateProcess( process, V_UI4( &reason ) ))
++    {
++        switch (GetLastError())
++        {
++        case ERROR_ACCESS_DENIED:     error = 2; break;
++        case ERROR_INVALID_PARAMETER: error = 9; break;  /* there is no such process */
++        default:                      error = 8; break;
++        }
++    }
++    if (process) CloseHandle( process );
++
++    set_variant( VT_UI4, error, NULL, &retval );
++    if (out_params) hr = IWbemClassObject_Put( out_params, L"ReturnValue", 0, &retval, CIM_UINT32 );
++
++done:
++    VariantClear( &handle );
++    IWbemClassObject_Release( sig );
++    if (hr == S_OK && out)
++    {
++        *out = out_params;
++        IWbemClassObject_AddRef( out_params );
++    }
++    if (out_params) IWbemClassObject_Release( out_params );
++    return hr;
++}
+diff --git a/dlls/wbemprox/wbemprox_private.h b/dlls/wbemprox/wbemprox_private.h
+--- a/dlls/wbemprox/wbemprox_private.h
++++ b/dlls/wbemprox/wbemprox_private.h
+@@ -256,6 +256,7 @@ HRESULT WbemQualifierSet_create(enum wbm_namespace, const WCHAR *, const WCHAR *
+ 
+ HRESULT process_get_owner(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+ HRESULT process_create(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
++HRESULT process_terminate(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+ HRESULT reg_create_key(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+ HRESULT reg_enum_key(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+ HRESULT reg_enum_values(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);

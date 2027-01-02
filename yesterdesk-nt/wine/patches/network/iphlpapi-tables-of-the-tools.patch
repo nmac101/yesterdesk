@@ -1,0 +1,428 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] iphlpapi: the functions of netstat, ping, netsh and ipconfig
+
+Windows behavior: an adapter with DHCP has IP_ADAPTER_DHCP_ENABLED. Only an address
+with a lease has an end.
+Wine before: the flag was never set and each address had a lease of 60000 s; the
+private functions of the tools were missing.
+Evidence: netstat, ping, netsh and "ipconfig /all" of Windows XP and 7.
+Scope: all programs.
+---
+diff --git a/dlls/iphlpapi/iphlpapi.spec b/dlls/iphlpapi/iphlpapi.spec
+--- a/dlls/iphlpapi/iphlpapi.spec
++++ b/dlls/iphlpapi/iphlpapi.spec
+@@ -5,8 +5,11 @@
+ @ stdcall AllocateAndGetIpAddrTableFromStack( ptr long long long )
+ @ stdcall AllocateAndGetIpForwardTableFromStack( ptr long long long )
+ @ stdcall AllocateAndGetIpNetTableFromStack( ptr long long long )
++@ stdcall AllocateAndGetTcpExTable2FromStack( ptr long long long long long )
+ @ stdcall AllocateAndGetTcpExTableFromStack( ptr long long long long )
+ @ stdcall AllocateAndGetTcpTableFromStack( ptr long long long )
++@ stdcall AllocateAndGetUdpExTable2FromStack( ptr long long long long long )
++@ stdcall AllocateAndGetUdpExTableFromStack( ptr long long long long )
+ @ stdcall AllocateAndGetUdpTableFromStack( ptr long long long )
+ @ stdcall CancelIPChangeNotify( ptr )
+ @ stdcall CancelMibChangeNotify2( ptr )
+@@ -65,7 +68,7 @@
+ @ stdcall EnableRouter( ptr ptr )
+ @ stdcall FlushIpNetTable( long )
+ #@ stub FlushIpNetTable2
+-@ stub FlushIpNetTableFromStack
++@ stdcall FlushIpNetTableFromStack( long ) FlushIpNetTable
+ #@ stub FlushIpPathTable
+ @ stdcall FreeMibTable( ptr )
+ @ stdcall GetAdapterIndex( wstr ptr )
+@@ -87,6 +90,7 @@
+ @ stdcall GetIcmpStatisticsEx( ptr long )
+ @ stdcall GetIcmpStatistics( ptr )
+ @ stub GetIcmpStatsFromStack
++@ stdcall GetIcmpStatsFromStackEx( ptr long ) GetIcmpStatisticsEx
+ @ stdcall GetIfEntry( ptr )
+ @ stdcall GetIfEntry2( ptr )
+ @ stdcall GetIfEntry2Ex( long ptr )
+@@ -101,7 +105,7 @@
+ #@ stub GetInvertedIfStackTable
+ @ stdcall GetIpAddrTable( ptr ptr long )
+ @ stub GetIpAddrTableFromStack
+-#@ stub GetIpErrorString
++@ stdcall GetIpErrorString(long ptr ptr)
+ #@ stub GetIpForwardEntry2
+ @ stdcall GetIpForwardTable( ptr ptr long )
+ @ stdcall GetIpForwardTable2( long ptr )
+@@ -117,6 +121,7 @@
+ @ stdcall GetIpStatisticsEx( ptr long )
+ @ stdcall GetIpStatistics( ptr )
+ @ stub GetIpStatsFromStack
++@ stdcall GetIpStatsFromStackEx( ptr long ) GetIpStatisticsEx
+ #@ stub GetMulticastIpAddressEntry
+ #@ stub GetMulticastIpAddressTable
+ #@ stub GetNetworkInformation
+@@ -139,6 +144,7 @@
+ @ stdcall GetTcpStatisticsEx( ptr long )
+ @ stdcall GetTcpStatistics( ptr )
+ @ stub GetTcpStatsFromStack
++@ stdcall GetTcpStatsFromStackEx( ptr long ) GetTcpStatisticsEx
+ @ stdcall GetTcpTable( ptr ptr long )
+ @ stdcall GetTcpTable2( ptr ptr long )
+ @ stub GetTcpTableFromStack
+@@ -147,6 +153,7 @@
+ @ stdcall GetUdpStatisticsEx( ptr long )
+ @ stdcall GetUdpStatistics( ptr )
+ @ stub GetUdpStatsFromStack
++@ stdcall GetUdpStatsFromStackEx( ptr long ) GetUdpStatisticsEx
+ @ stdcall GetUdpTable( ptr ptr long )
+ @ stub GetUdpTableFromStack
+ @ stdcall GetUnicastIpAddressEntry( ptr )
+@@ -196,20 +203,20 @@
+ #@ stub InternalGetIpNetTable2
+ #@ stub InternalGetMulticastIpAddressEntry
+ #@ stub InternalGetMulticastIpAddressTable
+-#@ stub InternalGetTcp6Table2
+-#@ stub InternalGetTcp6TableWithOwnerModule
++@ stdcall InternalGetTcp6Table2(ptr long long)
++@ stdcall InternalGetTcp6TableWithOwnerModule(ptr long long)
+ #@ stub InternalGetTcp6TableWithOwnerPid
+ @ stub InternalGetTcpTable
+-#@ stub InternalGetTcpTable2
++@ stdcall InternalGetTcpTable2(ptr long long)
+ #@ stub InternalGetTcpTableEx
+-#@ stub InternalGetTcpTableWithOwnerModule
++@ stdcall InternalGetTcpTableWithOwnerModule(ptr long long)
+ #@ stub InternalGetTcpTableWithOwnerPid
+ #@ stub InternalGetTunnelPhysicalAdapter
+-#@ stub InternalGetUdp6TableWithOwnerModule
++@ stdcall InternalGetUdp6TableWithOwnerModule(ptr long long)
+ #@ stub InternalGetUdp6TableWithOwnerPid
+ @ stub InternalGetUdpTable
+ #@ stub InternalGetUdpTableEx
+-#@ stub InternalGetUdpTableWithOwnerModule
++@ stdcall InternalGetUdpTableWithOwnerModule(ptr long long)
+ #@ stub InternalGetUdpTableWithOwnerPid
+ #@ stub InternalGetUnicastIpAddressEntry
+ @ stdcall InternalGetUnicastIpAddressTable(long long ptr)
+@@ -231,8 +238,8 @@
+ @ stub NhGetGuidFromInterfaceName
+ #@ stub NhGetInterfaceDescriptionFromGuid
+ @ stdcall NhGetInterfaceNameFromDeviceGuid(ptr ptr ptr long long)
+-@ stub NhGetInterfaceNameFromGuid
+-@ stub NhpAllocateAndGetInterfaceInfoFromStack
++@ stdcall NhGetInterfaceNameFromGuid( ptr ptr ptr long long )
++@ stdcall NhpAllocateAndGetInterfaceInfoFromStack( ptr ptr long long long )
+ @ stub NhpGetInterfaceIndexFromStack
+ @ stdcall NotifyAddrChange( ptr ptr )
+ @ stdcall NotifyIpInterfaceChange( long ptr ptr long ptr )
+diff --git a/dlls/iphlpapi/iphlpapi_main.c b/dlls/iphlpapi/iphlpapi_main.c
+--- a/dlls/iphlpapi/iphlpapi_main.c
++++ b/dlls/iphlpapi/iphlpapi_main.c
+@@ -981,6 +981,24 @@ static BOOL unicast_is_dns_eligible( IP_ADAPTER_UNICAST_ADDRESS *uni )
+         !sockaddr_is_linklocal( uni->Address.lpSockaddr );
+ }
+ 
++/* the seconds of the DHCP lease and those it has left, as setupapi writes the session's (netadapters.c) */
++static BOOL get_lease( const IP_ADAPTER_ADDRESSES *aa, ULONG *lifetime, ULONG *left )
++{
++    DWORD end, size = sizeof(DWORD);
++    LARGE_INTEGER time;
++    ULONG now;
++    char path[128];
++
++    if (!(aa->Flags & IP_ADAPTER_DHCP_ENABLED)) return FALSE;
++    snprintf( path, sizeof(path), "System\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\%s", aa->AdapterName );
++    if (RegGetValueA( HKEY_LOCAL_MACHINE, path, "LeaseTerminatesTime", RRF_RT_REG_DWORD, NULL, &end, &size ) || !end ||
++        RegGetValueA( HKEY_LOCAL_MACHINE, path, "Lease", RRF_RT_REG_DWORD, NULL, lifetime, &size )) return FALSE;
++    NtQuerySystemTime( &time );
++    RtlTimeToSecondsSince1970( &time, &now );
++    *left = end > now ? min( end - now, *lifetime ) : 0;
++    return TRUE;
++}
++
+ static DWORD unicast_addresses_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG family, ULONG flags )
+ {
+     struct nsi_ipv4_unicast_key *key4;
+@@ -1037,9 +1055,24 @@ static DWORD unicast_addresses_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG family, UL
+             addr->PrefixOrigin = rw[i].prefix_origin;
+             addr->SuffixOrigin = rw[i].suffix_origin;
+             addr->DadState = dyn[i].dad_state;
+-            addr->ValidLifetime = rw[i].valid_lifetime;
+-            addr->PreferredLifetime = rw[i].preferred_lifetime;
+-            addr->LeaseLifetime = rw[i].valid_lifetime; /* FIXME */
++            if (family == AF_INET && get_lease( aa, &addr->LeaseLifetime, &addr->ValidLifetime ))
++                addr->PreferredLifetime = addr->ValidLifetime;
++            else
++            {
++                addr->LeaseLifetime = addr->ValidLifetime = addr->PreferredLifetime = ~0u;
++                /* ipconfig shows a lease for DHCP's origin; Linux takes IPv6's from the router */
++                if (family == AF_INET)
++                {
++                    addr->PrefixOrigin = IpPrefixOriginManual;
++                    addr->SuffixOrigin = IpSuffixOriginManual;
++                }
++                else if (addr->PrefixOrigin == IpPrefixOriginDhcp)
++                {
++                    addr->PrefixOrigin = IN6_IS_ADDR_LINKLOCAL( &key6->addr ) ? IpPrefixOriginWellKnown
++                                                                              : IpPrefixOriginRouterAdvertisement;
++                    addr->SuffixOrigin = IpSuffixOriginLinkLayerAddress;
++                }
++            }
+             addr->OnLinkPrefixLength = rw[i].on_link_prefix;
+             if (unicast_is_dns_eligible( addr )) addr->Flags |= IP_ADAPTER_ADDRESS_DNS_ELIGIBLE;
+ 
+@@ -1336,6 +1369,8 @@ static DWORD adapters_addresses_alloc( ULONG family, ULONG flags, IP_ADAPTER_ADD
+         aa[i].Luid = luids[i];
+         aa[i].NetworkGuid = rw[i].network_guid;
+         aa[i].ConnectionType = stat[i].conn_type;
++        if (aa[i].IfType != IF_TYPE_SOFTWARE_LOOPBACK && dhcp_enabled( aa[i].AdapterName ))
++            aa[i].Flags |= IP_ADAPTER_DHCP_ENABLED;
+     }
+ 
+     if (!(flags & GAA_FLAG_SKIP_UNICAST))
+@@ -3363,6 +3398,69 @@ ULONG WINAPI GetTcp6Table2( MIB_TCP6TABLE2 *table, ULONG *size, BOOL sort )
+     return get_extended_tcp_table( table, size, sort, AF_INET6, TCP_TABLE2 );
+ }
+ 
++/******************************************************************
++ *    NhGetInterfaceNameFromGuid (IPHLPAPI.@)
++ */
++DWORD WINAPI NhGetInterfaceNameFromGuid( const GUID *guid, WCHAR *name, ULONG *size, BOOL cache, BOOL refresh )
++{
++    WCHAR alias[IF_MAX_STRING_SIZE + 1];
++    NET_LUID luid;
++    DWORD err, needed;
++
++    TRACE( "%s %p %p (%lu) %d %d\n", debugstr_guid( guid ), name, size, size ? *size : 0, cache, refresh );
++
++    if (!guid || !size) return ERROR_INVALID_PARAMETER;
++    if ((err = ConvertInterfaceGuidToLuid( guid, &luid ))) return err;
++    if ((err = ConvertInterfaceLuidToAlias( &luid, alias, ARRAY_SIZE(alias) ))) return err;
++    needed = (wcslen( alias ) + 1) * sizeof(WCHAR);
++    err = name && *size >= needed ? ERROR_SUCCESS : ERROR_INSUFFICIENT_BUFFER;
++    *size = needed;
++    if (!err) memcpy( name, alias, needed );
++    return err;
++}
++
++static int __cdecl interface_cmp( const void *a, const void *b )
++{
++    const IP_INTERFACE_NAME_INFO *one = a, *two = b;
++    return one->Index < two->Index ? -1 : one->Index > two->Index;
++}
++
++/******************************************************************
++ *    NhpAllocateAndGetInterfaceInfoFromStack (IPHLPAPI.@)
++ */
++DWORD WINAPI NhpAllocateAndGetInterfaceInfoFromStack( IP_INTERFACE_NAME_INFO **table, DWORD *count, BOOL sort,
++                                                      HANDLE heap, DWORD flags )
++{
++    MIB_IF_TABLE2 *interfaces;
++    DWORD err, i;
++
++    TRACE( "table %p, count %p, sort %d, heap %p, flags 0x%08lx\n", table, count, sort, heap, flags );
++
++    if (!table || !count) return ERROR_INVALID_PARAMETER;
++    *table = NULL;
++    *count = 0;
++    if ((err = GetIfTable2( &interfaces ))) return err;
++    if ((*table = HeapAlloc( heap, flags | HEAP_ZERO_MEMORY, interfaces->NumEntries * sizeof(**table) )))
++    {
++        for (i = 0; i < interfaces->NumEntries; i++)
++        {
++            /* netsh shows each of them, and Windows' has no loopback */
++            if (interfaces->Table[i].Type == IF_TYPE_SOFTWARE_LOOPBACK) continue;
++            (*table)[*count].Index = interfaces->Table[i].InterfaceIndex;
++            (*table)[*count].MediaType = interfaces->Table[i].Type;
++            (*table)[*count].ConnectionType = interfaces->Table[i].ConnectionType;
++            (*table)[*count].AccessType = interfaces->Table[i].AccessType;
++            /* InterfaceGuid is a dial-up interface's */
++            (*table)[*count].DeviceGuid = interfaces->Table[i].InterfaceGuid;
++            (*count)++;
++        }
++        if (sort) qsort( *table, *count, sizeof(**table), interface_cmp );
++    }
++    else err = ERROR_NOT_ENOUGH_MEMORY;
++    FreeMibTable( interfaces );
++    return err;
++}
++
+ static DWORD allocate_tcp_table( void **table, BOOL sort, HANDLE heap, DWORD flags,
+                                  ULONG family, ULONG table_class )
+ {
+@@ -3406,6 +3504,41 @@ DWORD WINAPI AllocateAndGetTcpExTableFromStack( void **table, BOOL sort, HANDLE
+     return allocate_tcp_table( table, sort, heap, flags, family, TCP_TABLE_OWNER_PID_ALL );
+ }
+ 
++/* Windows XP's netstat: GetExtendedTcpTable in a buffer of HEAP */
++DWORD WINAPI AllocateAndGetTcpExTable2FromStack( void **table, BOOL sort, HANDLE heap, DWORD flags, DWORD family,
++                                                 TCP_TABLE_CLASS table_class )
++{
++    TRACE( "table %p, sort %d, heap %p, flags 0x%08lx, family %lu, class %u\n", table, sort, heap, flags, family, table_class );
++
++    if (!table || !ip_module_id( family )) return ERROR_INVALID_PARAMETER;
++    return allocate_tcp_table( table, sort, heap, flags, family, table_class );
++}
++
++/* Windows 7's netstat: GetExtendedTcpTable and GetTcp(6)Table2 in a buffer of HEAP, sorted */
++DWORD WINAPI InternalGetTcpTable2( MIB_TCPTABLE2 **table, HANDLE heap, DWORD flags )
++{
++    TRACE( "table %p, heap %p, flags 0x%08lx\n", table, heap, flags );
++    return allocate_tcp_table( (void **)table, TRUE, heap, flags, AF_INET, TCP_TABLE2 );
++}
++
++DWORD WINAPI InternalGetTcp6Table2( MIB_TCP6TABLE2 **table, HANDLE heap, DWORD flags )
++{
++    TRACE( "table %p, heap %p, flags 0x%08lx\n", table, heap, flags );
++    return allocate_tcp_table( (void **)table, TRUE, heap, flags, AF_INET6, TCP_TABLE2 );
++}
++
++DWORD WINAPI InternalGetTcpTableWithOwnerModule( MIB_TCPTABLE_OWNER_MODULE **table, HANDLE heap, DWORD flags )
++{
++    TRACE( "table %p, heap %p, flags 0x%08lx\n", table, heap, flags );
++    return allocate_tcp_table( (void **)table, TRUE, heap, flags, AF_INET, TCP_TABLE_OWNER_MODULE_ALL );
++}
++
++DWORD WINAPI InternalGetTcp6TableWithOwnerModule( MIB_TCP6TABLE_OWNER_MODULE **table, HANDLE heap, DWORD flags )
++{
++    TRACE( "table %p, heap %p, flags 0x%08lx\n", table, heap, flags );
++    return allocate_tcp_table( (void **)table, TRUE, heap, flags, AF_INET6, TCP_TABLE_OWNER_MODULE_ALL );
++}
++
+ /******************************************************************
+  *    GetUdpStatistics (IPHLPAPI.@)
+  *
+@@ -3663,19 +3796,16 @@ DWORD WINAPI GetExtendedUdpTable( void *table, DWORD *size, BOOL sort, ULONG fam
+     return err;
+ }
+ 
+-DWORD WINAPI AllocateAndGetUdpTableFromStack( MIB_UDPTABLE **table, BOOL sort, HANDLE heap, DWORD flags )
++static DWORD allocate_udp_table( void **table, BOOL sort, HANDLE heap, DWORD flags,
++                                 ULONG family, UDP_TABLE_CLASS table_class )
+ {
+     DWORD err, size = 0x100, attempt;
+ 
+-    TRACE("table %p, sort %d, heap %p, flags 0x%08lx\n", table, sort, heap, flags );
+-
+-    if (!table) return ERROR_INVALID_PARAMETER;
+-
+     for (attempt = 0; attempt < 5; attempt++)
+     {
+         *table = HeapAlloc( heap, flags, size );
+         if (!*table) return ERROR_NOT_ENOUGH_MEMORY;
+-        err = GetExtendedUdpTable( *table, &size, sort, AF_INET, UDP_TABLE_BASIC, 0 );
++        err = GetExtendedUdpTable( *table, &size, sort, family, table_class, 0 );
+         if (!err) break;
+         HeapFree( heap, flags, *table );
+         *table = NULL;
+@@ -3684,6 +3814,95 @@ DWORD WINAPI AllocateAndGetUdpTableFromStack( MIB_UDPTABLE **table, BOOL sort, H
+     return err;
+ }
+ 
++DWORD WINAPI AllocateAndGetUdpTableFromStack( MIB_UDPTABLE **table, BOOL sort, HANDLE heap, DWORD flags )
++{
++    TRACE("table %p, sort %d, heap %p, flags 0x%08lx\n", table, sort, heap, flags );
++
++    if (!table) return ERROR_INVALID_PARAMETER;
++    return allocate_udp_table( (void **)table, sort, heap, flags, AF_INET, UDP_TABLE_BASIC );
++}
++
++DWORD WINAPI AllocateAndGetUdpExTableFromStack( void **table, BOOL sort, HANDLE heap, DWORD flags, DWORD family )
++{
++    TRACE( "table %p, sort %d, heap %p, flags 0x%08lx, family %lu\n", table, sort, heap, flags, family );
++
++    if (!table || !ip_module_id( family )) return ERROR_INVALID_PARAMETER;
++    return allocate_udp_table( table, sort, heap, flags, family, UDP_TABLE_OWNER_PID );
++}
++
++DWORD WINAPI AllocateAndGetUdpExTable2FromStack( void **table, BOOL sort, HANDLE heap, DWORD flags, DWORD family,
++                                                 UDP_TABLE_CLASS table_class )
++{
++    TRACE( "table %p, sort %d, heap %p, flags 0x%08lx, family %lu, class %u\n", table, sort, heap, flags, family, table_class );
++
++    if (!table || !ip_module_id( family )) return ERROR_INVALID_PARAMETER;
++    return allocate_udp_table( table, sort, heap, flags, family, table_class );
++}
++
++DWORD WINAPI InternalGetUdpTableWithOwnerModule( MIB_UDPTABLE_OWNER_MODULE **table, HANDLE heap, DWORD flags )
++{
++    TRACE( "table %p, heap %p, flags 0x%08lx\n", table, heap, flags );
++    return allocate_udp_table( (void **)table, TRUE, heap, flags, AF_INET, UDP_TABLE_OWNER_MODULE );
++}
++
++DWORD WINAPI InternalGetUdp6TableWithOwnerModule( MIB_UDP6TABLE_OWNER_MODULE **table, HANDLE heap, DWORD flags )
++{
++    TRACE( "table %p, heap %p, flags 0x%08lx\n", table, heap, flags );
++    return allocate_udp_table( (void **)table, TRUE, heap, flags, AF_INET6, UDP_TABLE_OWNER_MODULE );
++}
++
++/******************************************************************
++ *    GetIpErrorString (IPHLPAPI.@)
++ *
++ * SIZE is without the terminating null, in both directions.
++ */
++DWORD WINAPI GetIpErrorString( IP_STATUS status, WCHAR *buffer, DWORD *size )
++{
++    static const struct { IP_STATUS status; const WCHAR *text; } errors[] =
++    {
++        { IP_BUF_TOO_SMALL, L"Buffer too small." },
++        { IP_DEST_NET_UNREACHABLE, L"Destination net unreachable." },
++        { IP_DEST_HOST_UNREACHABLE, L"Destination host unreachable." },
++        { IP_DEST_PROT_UNREACHABLE, L"Destination protocol unreachable." },
++        { IP_DEST_PORT_UNREACHABLE, L"Destination port unreachable." },
++        { IP_NO_RESOURCES, L"No resources." },
++        { IP_BAD_OPTION, L"Bad option." },
++        { IP_HW_ERROR, L"Hardware error." },
++        { IP_PACKET_TOO_BIG, L"Packet too big." },
++        { IP_REQ_TIMED_OUT, L"Request timed out." },
++        { IP_BAD_REQ, L"Bad request." },
++        { IP_BAD_ROUTE, L"Bad route." },
++        { IP_TTL_EXPIRED_TRANSIT, L"TTL expired in transit." },
++        { IP_TTL_EXPIRED_REASSEM, L"TTL expired during reassembly." },
++        { IP_PARAM_PROBLEM, L"Parameter problem." },
++        { IP_SOURCE_QUENCH, L"Source quench received." },
++        { IP_OPTION_TOO_BIG, L"Option too big." },
++        { IP_BAD_DESTINATION, L"Bad destination." },
++        { IP_DEST_UNREACHABLE, L"Destination unreachable." },
++        { IP_TIME_EXCEEDED, L"Time exceeded." },
++        { IP_BAD_HEADER, L"Bad header." },
++        { IP_UNRECOGNIZED_NEXT_HEADER, L"Unrecognized next header." },
++        { IP_ICMP_ERROR, L"ICMP error." },
++        { IP_DEST_SCOPE_MISMATCH, L"Destination scope mismatch." },
++    };
++    const WCHAR *text = L"General failure.";
++    DWORD i, len;
++
++    TRACE( "%lu %p %p\n", status, buffer, size );
++
++    if (!size) return ERROR_INVALID_PARAMETER;
++    for (i = 0; i < ARRAY_SIZE(errors); i++) if (errors[i].status == status) text = errors[i].text;
++    len = wcslen( text );
++    if (!buffer || *size < len)
++    {
++        *size = len;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    wcscpy( buffer, text );
++    *size = len;
++    return ERROR_SUCCESS;
++}
++
+ static void unicast_row_fill( MIB_UNICASTIPADDRESS_ROW *row, USHORT fam, void *key, struct nsi_ip_unicast_rw *rw,
+                               struct nsi_ip_unicast_dynamic *dyn, struct nsi_ip_unicast_static *stat )
+ {
+diff --git a/include/iptypes.h b/include/iptypes.h
+--- a/include/iptypes.h
++++ b/include/iptypes.h
+@@ -88,6 +88,15 @@ typedef struct {
+     UINT EnableDns;
+ } FIXED_INFO, *PFIXED_INFO;
+ 
++typedef struct _IP_INTERFACE_NAME_INFO {
++    ULONG Index;
++    ULONG MediaType;
++    UCHAR ConnectionType;
++    UCHAR AccessType;
++    GUID DeviceGuid;
++    GUID InterfaceGuid;
++} IP_INTERFACE_NAME_INFO, *PIP_INTERFACE_NAME_INFO;
++
+ typedef NL_PREFIX_ORIGIN IP_PREFIX_ORIGIN;
+ typedef NL_SUFFIX_ORIGIN IP_SUFFIX_ORIGIN;
+ typedef NL_DAD_STATE IP_DAD_STATE;

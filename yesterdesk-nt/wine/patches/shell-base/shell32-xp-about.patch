@@ -1,0 +1,89 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] shell32: XP's own About window in the XP session
+
+Wine before: winver and Help > About showed Wine's dialog with "Running on wine-11.0".
+Windows behavior: the dialog of XP's shell32, with its banner, version and owner.
+Change: call ShellAboutW of C:\xp\native\shell32.dll, which gets version 5.1.2600.
+Evidence: winver, Notepad, Calculator, Paint and Registry Editor in the XP session.
+Scope: 32-bit programs in the XP session..
+---
+diff --git a/dlls/kernelbase/version.c b/dlls/kernelbase/version.c
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -1515,15 +1515,22 @@ BOOL WINAPI GetVersionExA( OSVERSIONINFOA *info )
+ }
+ 
+ 
+-/* yesterdesk-nt: whether RET is in shell32, in the Windows 7 shell. That is Windows
+- * 7's own, and ShellAbout shows the version it gets here. */
+-static BOOL is_win7_shell32( void *ret )
++/* yesterdesk-nt: whether RET is in the shell32.dll of the session's Windows, whose
++ * ShellAbout shows the version it gets here: Windows 7's has the name itself, XP's
++ * is loaded beside Wine's (shell32, ShellAboutW). */
++static BOOL is_shell_shell32( void *ret )
+ {
++    const WCHAR *name;
+     HMODULE module;
+ 
+-    return yesterdesk_nt_shell() == YESTERDESK_NT_SHELL_WIN7 &&
+-           GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+-                               ret, &module ) && module == GetModuleHandleW( L"shell32.dll" );
++    switch (yesterdesk_nt_shell())
++    {
++    case YESTERDESK_NT_SHELL_WIN7: name = L"shell32.dll"; break;
++    case YESTERDESK_NT_SHELL_XP: name = L"C:\\xp\\native\\shell32.dll"; break;
++    default: return FALSE;
++    }
++    return GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                               ret, &module ) && module == GetModuleHandleW( name );
+ }
+ 
+ /***********************************************************************
+@@ -1558,11 +1565,14 @@ BOOL WINAPI GetVersionExW( OSVERSIONINFOW *info )
+     }
+ 
+     if ((info->dwMajorVersion > 6 || (info->dwMajorVersion == 6 && info->dwMinorVersion > 1)) &&
+-        is_win7_shell32( __builtin_return_address(0) ))
++        is_shell_shell32( __builtin_return_address(0) ))
+     {
+-        info->dwMajorVersion = 6;
++        BOOL xp = yesterdesk_nt_shell() == YESTERDESK_NT_SHELL_XP;
++
++        info->dwMajorVersion = xp ? 5 : 6;
+         info->dwMinorVersion = 1;
+-        info->dwBuildNumber  = 7601;
++        info->dwBuildNumber  = xp ? 2600 : 7601;
++        if (xp) wcscpy( info->szCSDVersion, L"Service Pack 3" );
+     }
+     return TRUE;
+ }
+diff --git a/dlls/shell32/shell32_main.c b/dlls/shell32/shell32_main.c
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -47,6 +47,7 @@
+ #include "shfldr.h"
+ 
+ #include "wine/debug.h"
++#include "wine/yesterdesk_nt.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+ 
+@@ -1016,6 +1017,18 @@ BOOL WINAPI ShellAboutW( HWND hWnd, LPCWSTR szApp, LPCWSTR szOtherStuff,
+ 
+     TRACE("\n");
+ 
++#ifdef __i386__
++    /* yesterdesk-nt: XP's own, from its shell32.dll beside Wine's (the prefix has an
++     * override for this path) */
++    if (yesterdesk_nt_shell() == YESTERDESK_NT_SHELL_XP)
++    {
++        HMODULE xp = LoadLibraryW( L"C:\\xp\\native\\shell32.dll" );
++        BOOL (WINAPI *about)( HWND, LPCWSTR, LPCWSTR, HICON ) = (void *)GetProcAddress( xp, "ShellAboutW" );
++
++        if (about && about != ShellAboutW) return about( hWnd, szApp, szOtherStuff, hIcon );
++    }
++#endif
++
+     if (!hIcon) hIcon = LoadImageW( 0, (LPWSTR)IDI_WINLOGO, IMAGE_ICON, 48, 48, LR_SHARED );
+     info.szApp        = szApp;
+     info.szOtherStuff = szOtherStuff;

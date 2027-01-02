@@ -1,0 +1,22 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] ntdll: "win7" is Windows 7 and not Windows Server 2008 R2
+
+Wine before: the list of version names and the table of versions had the two in a
+different order. A program with the version "win7" got the product type
+VER_NT_SERVER. Wine's current source has the same fault.
+Evidence: GetVersionEx, and "OS Name" in System Information.
+Scope: all programs.
+---
+diff --git a/dlls/ntdll/version.c b/dlls/ntdll/version.c
+--- a/dlls/ntdll/version.c
++++ b/dlls/ntdll/version.c
+@@ -51,8 +51,8 @@ typedef enum
+     WIN2K3,  /* Windows 2003 */
+     WINVISTA,/* Windows Vista */
+     WIN2K8,  /* Windows 2008 */
+-    WIN2K8R2,/* Windows 2008 R2 */
+     WIN7,    /* Windows 7 */
++    WIN2K8R2,/* Windows 2008 R2 */
+     WIN8,    /* Windows 8 */
+     WIN81,   /* Windows 8.1 */
+     WIN10,   /* Windows 10 */

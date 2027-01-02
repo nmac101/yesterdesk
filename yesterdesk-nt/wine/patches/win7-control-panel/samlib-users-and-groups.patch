@@ -1,0 +1,391 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] samlib: lists of the users and groups
+
+Purpose: the logon screen of Windows 7 (shacct.dll) lists the users from here.
+Follows samlib-win7-account-provider: the accounts are the account provider's.
+Scope: sessions with an account provider.
+---
+--- a/dlls/samlib/main.c
++++ b/dlls/samlib/main.c
+@@ -29,18 +29,20 @@
+ #include "winreg.h"
+ #include "lmcons.h"
+ #include "lmaccess.h"
++#include "lmerr.h"
+ #include "lmapibuf.h"
+ #include "wine/debug.h"
++#include "wine/yesterdesk_nt.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(samlib);
+ 
+-/* yesterdesk-nt: in Windows 7's shell, with an account provider (linuxaccounts.dll,
++/* yesterdesk-nt: in the external shell, with an account provider (linuxaccounts.dll,
+  * which netapi32 and advapi32 use), a SAM of this computer's accounts for
+  * Windows 7's own components: shacct.dll (User Accounts) opens the accounts
+  * there to keep a password's hint. It knows the accounts by advapi32's
+  * names; it keeps nothing but what it is given to keep (see
+  * SamSetInformationUser). Elsewhere there is no SAM, as before. */
+-enum sam_kind { SAM_SERVER = 1, SAM_DOMAIN, SAM_USER };
++enum sam_kind { SAM_SERVER = 1, SAM_DOMAIN, SAM_BUILTIN, SAM_ALIAS, SAM_USER };
+ 
+ struct sam_object
+ {
+@@ -52,12 +54,10 @@
+ 
+ static BOOL sam_available(void)
+ {
+-    static const WCHAR win7[] = L"win7";
+-    WCHAR shell[8], provider[MAX_PATH];
++    WCHAR provider[MAX_PATH];
+     DWORD size = sizeof(provider);
+ 
+-    if (GetEnvironmentVariableW( L"YESTERDESK_NT_SHELL", shell, ARRAY_SIZE(shell) ) != wcslen( win7 ) ||
+-        wcscmp( shell, win7 )) return FALSE;
++    if (!yesterdesk_nt_external_shell()) return FALSE;
+     return !RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\yesterdesk-nt", L"AccountProvider", RRF_RT_REG_SZ, NULL,
+                           provider, &size );
+ }
+@@ -118,8 +118,9 @@
+ 
+     TRACE( "%p %#lx %p\n", server, access, sid );
+     if (!get_object( server, SAM_SERVER )) return STATUS_INVALID_HANDLE;
+-    if (!sid || !domain_sid( (SID *)buffer, sizeof(buffer) ) || !EqualSid( sid, buffer ))
+-        return STATUS_NO_SUCH_DOMAIN;
++    if (!sid) return STATUS_NO_SUCH_DOMAIN;
++    if (IsWellKnownSid( sid, WinBuiltinDomainSid )) return new_object( SAM_BUILTIN, 0, handle );
++    if (!domain_sid( (SID *)buffer, sizeof(buffer) ) || !EqualSid( sid, buffer )) return STATUS_NO_SUCH_DOMAIN;
+     return new_object( SAM_DOMAIN, 0, handle );
+ }
+ 
+@@ -132,7 +133,7 @@
+     ULONG i, found = 0;
+ 
+     TRACE( "%p %lu\n", handle, count );
+-    if (!get_object( handle, SAM_DOMAIN )) return STATUS_INVALID_HANDLE;
++    if (!get_object( handle, SAM_DOMAIN ) && !get_object( handle, SAM_BUILTIN )) return STATUS_INVALID_HANDLE;
+     if (!names || !rids || !uses || !count) return STATUS_INVALID_PARAMETER;
+     *rids = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof(**rids) );
+     *uses = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof(**uses) );
+@@ -156,8 +157,8 @@
+         memcpy( name, names[i].Buffer, len * sizeof(WCHAR) );
+         name[len] = 0;
+         TRACE( "%s\n", debugstr_w(name) );
+-        if (!LookupAccountNameW( NULL, name, sid, &sid_size, domain, &domain_size, &use ) || use != SidTypeUser)
+-            continue;
++        if (!LookupAccountNameW( NULL, name, sid, &sid_size, domain, &domain_size, &use ) ||
++            use != (get_object( handle, SAM_BUILTIN ) ? SidTypeAlias : SidTypeUser)) continue;
+         (*rids)[i] = *GetSidSubAuthority( sid, *GetSidSubAuthorityCount( sid ) - 1 );
+         (*uses)[i] = use;
+         found++;
+@@ -491,11 +492,13 @@
+     BYTE buffer[SECURITY_MAX_SID_SIZE];
+     SID *domain = (SID *)buffer;
+     ULONG i, found = 0;
++    DWORD size = sizeof(buffer);
+ 
+     TRACE( "%p %lu\n", handle, count );
+-    if (!get_object( handle, SAM_DOMAIN )) return STATUS_INVALID_HANDLE;
++    if (!get_object( handle, SAM_DOMAIN ) && !get_object( handle, SAM_BUILTIN )) return STATUS_INVALID_HANDLE;
+     if (!rids || !names || !count) return STATUS_INVALID_PARAMETER;
+-    if (!domain_sid( domain, sizeof(buffer) )) return STATUS_INTERNAL_ERROR;
++    if (get_object( handle, SAM_BUILTIN ) ? !CreateWellKnownSid( WinBuiltinDomainSid, NULL, domain, &size )
++                                          : !domain_sid( domain, sizeof(buffer) )) return STATUS_INTERNAL_ERROR;
+     /* the strings after the UNICODE_STRINGs, in one block for SamFreeMemory */
+     if (!(*names = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, count * (sizeof(**names) + 257 * sizeof(WCHAR)) )))
+         return STATUS_NO_MEMORY;
+@@ -528,6 +531,279 @@
+     return found == count ? STATUS_SUCCESS : found ? STATUS_SOME_NOT_MAPPED : STATUS_NONE_MAPPED;
+ }
+ 
++/***********************************************************************
++ *           SamOpenAlias   (SAMLIB.@)
++ */
++NTSTATUS WINAPI SamOpenAlias( HANDLE domain, ACCESS_MASK access, ULONG rid, HANDLE *alias )
++{
++    TRACE( "%p %#lx %lu\n", domain, access, rid );
++    if (!get_object( domain, SAM_BUILTIN )) return get_object( domain, SAM_DOMAIN ) ? STATUS_NO_SUCH_ALIAS
++                                                                                   : STATUS_INVALID_HANDLE;
++    return new_object( SAM_ALIAS, rid, alias );
++}
++
++/* The name (257 characters) of the group of BUILTIN with the RID. */
++static BOOL alias_name( ULONG rid, WCHAR *name )
++{
++    SID_IDENTIFIER_AUTHORITY authority = {SECURITY_NT_AUTHORITY};
++    WCHAR domain[257];
++    DWORD name_size = 257, domain_size = ARRAY_SIZE(domain);
++    SID_NAME_USE use;
++    BOOL known;
++    PSID sid;
++
++    if (!AllocateAndInitializeSid( &authority, 2, SECURITY_BUILTIN_DOMAIN_RID, rid, 0, 0, 0, 0, 0, 0, &sid ))
++        return FALSE;
++    known = LookupAccountSidW( NULL, sid, name, &name_size, domain, &domain_size, &use );
++    FreeSid( sid );
++    return known;
++}
++
++/***********************************************************************
++ *           SamGetMembersInAlias   (SAMLIB.@)
++ *
++ * From netapi32 (the provider's), in one block for SamFreeMemory.
++ */
++NTSTATUS WINAPI SamGetMembersInAlias( HANDLE handle, PSID **members, ULONG *count )
++{
++    struct sam_object *alias = get_object( handle, SAM_ALIAS );
++    LOCALGROUP_MEMBERS_INFO_0 *info;
++    WCHAR name[257];
++    DWORD i, read, total;
++    size_t size;
++    BYTE *end;
++
++    TRACE( "%p\n", handle );
++    if (!alias) return STATUS_INVALID_HANDLE;
++    if (!members || !count) return STATUS_INVALID_PARAMETER;
++    *members = NULL;
++    *count = 0;
++    if (!alias_name( alias->rid, name ) || NetLocalGroupGetMembers( NULL, name, 0, (BYTE **)&info, MAX_PREFERRED_LENGTH, &read, &total, NULL ))
++        return STATUS_NO_SUCH_ALIAS;
++    for (i = 0, size = 0; i < read; i++) size += sizeof(PSID) + GetLengthSid( info[i].lgrmi0_sid );
++    if (size && !(*members = HeapAlloc( GetProcessHeap(), 0, size )))
++    {
++        NetApiBufferFree( info );
++        return STATUS_NO_MEMORY;
++    }
++    end = (BYTE *)(*members + read);
++    for (i = 0; i < read; i++)
++    {
++        size = GetLengthSid( info[i].lgrmi0_sid );
++        CopySid( size, end, info[i].lgrmi0_sid );
++        (*members)[i] = end;
++        end += size;
++    }
++    *count = read;
++    NetApiBufferFree( info );
++    return STATUS_SUCCESS;
++}
++
++/* SAM_RID_ENUMERATION, as [MS-SAMR] 2.2.3.9 has it (SAMPR_RID_ENUMERATION) */
++typedef struct
++{
++    ULONG RelativeId;
++    UNICODE_STRING Name;
++} SAM_RID_ENUMERATION;
++
++/***********************************************************************
++ *           SamEnumerateUsersInDomain   (SAMLIB.@)
++ *
++ * All of them at once: the logon screen and User Accounts list them.
++ */
++NTSTATUS WINAPI SamEnumerateUsersInDomain( HANDLE handle, ULONG *context, ULONG control, void **buffer,
++                                           ULONG preferred, ULONG *count )
++{
++    SAM_RID_ENUMERATION *users;
++    UNICODE_STRING *names;
++    SID_NAME_USE *uses;
++    USER_INFO_0 *info;
++    DWORD i, read, total;
++    ULONG *rids;
++    NTSTATUS status;
++    WCHAR *end;
++    size_t size;
++
++    TRACE( "%p %p %#lx %lu\n", handle, context, control, preferred );
++    if (!get_object( handle, SAM_DOMAIN ) && !get_object( handle, SAM_BUILTIN )) return STATUS_INVALID_HANDLE;
++    if (!context || !buffer || !count) return STATUS_INVALID_PARAMETER;
++    *buffer = NULL;
++    *count = 0;
++    /* only ordinary accounts here, and none built in */
++    if (*context || get_object( handle, SAM_BUILTIN ) || (control && !(control & USER_NORMAL_ACCOUNT))) return STATUS_SUCCESS;
++    if (NetUserEnum( NULL, 0, 2 /* FILTER_NORMAL_ACCOUNT */, (BYTE **)&info, MAX_PREFERRED_LENGTH, &read, &total, NULL ))
++        return STATUS_ACCESS_DENIED;
++    if (!read)
++    {
++        NetApiBufferFree( info );
++        return STATUS_SUCCESS;
++    }
++    size = read * sizeof(*users);
++    for (i = 0; i < read; i++) size += (wcslen( info[i].usri0_name ) + 1) * sizeof(WCHAR);
++    users = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size );
++    names = HeapAlloc( GetProcessHeap(), 0, read * sizeof(*names) );
++    if (!users || !names) status = STATUS_NO_MEMORY;
++    else
++    {
++        for (i = 0; i < read; i++) RtlInitUnicodeString( &names[i], info[i].usri0_name );
++        status = SamLookupNamesInDomain( handle, read, names, &rids, &uses );
++    }
++    if (!NT_ERROR( status ))
++    {
++        end = (WCHAR *)(users + read);
++        for (i = 0; i < read; i++)
++        {
++            if (uses[i] != SidTypeUser) continue;
++            users[*count].RelativeId = rids[i];
++            put_string( &users[(*count)++].Name, &end, info[i].usri0_name );
++        }
++        *buffer = users;
++        *context = read;
++        status = STATUS_SUCCESS;
++    }
++    else HeapFree( GetProcessHeap(), 0, users );
++    if (status != STATUS_NO_MEMORY && names)
++    {
++        HeapFree( GetProcessHeap(), 0, rids );
++        HeapFree( GetProcessHeap(), 0, uses );
++    }
++    HeapFree( GetProcessHeap(), 0, names );
++    NetApiBufferFree( info );
++    return status;
++}
++
++/***********************************************************************
++ *           SamEnumerateAliasesInDomain   (SAMLIB.@)
++ *
++ * The provider's groups, all built in, at once.
++ */
++NTSTATUS WINAPI SamEnumerateAliasesInDomain( HANDLE handle, ULONG *context, void **buffer, ULONG preferred,
++                                             ULONG *count )
++{
++    SAM_RID_ENUMERATION *aliases = NULL;
++    LOCALGROUP_INFO_0 *info;
++    DWORD i, read, total;
++    WCHAR *end;
++    size_t size;
++
++    TRACE( "%p %p %lu\n", handle, context, preferred );
++    if (!get_object( handle, SAM_DOMAIN ) && !get_object( handle, SAM_BUILTIN )) return STATUS_INVALID_HANDLE;
++    if (!context || !buffer || !count) return STATUS_INVALID_PARAMETER;
++    *buffer = NULL;
++    *count = 0;
++    if (*context || get_object( handle, SAM_DOMAIN )) return STATUS_SUCCESS;
++    if (NetLocalGroupEnum( NULL, 0, (BYTE **)&info, MAX_PREFERRED_LENGTH, &read, &total, NULL ))
++        return STATUS_ACCESS_DENIED;
++    size = read * sizeof(*aliases);
++    for (i = 0; i < read; i++) size += (wcslen( info[i].lgrpi0_name ) + 1) * sizeof(WCHAR);
++    if (read && !(aliases = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size )))
++    {
++        NetApiBufferFree( info );
++        return STATUS_NO_MEMORY;
++    }
++    end = (WCHAR *)(aliases + read);
++    for (i = 0; i < read; i++)
++    {
++        BYTE sid[SECURITY_MAX_SID_SIZE];
++        WCHAR domain[MAX_COMPUTERNAME_LENGTH + 1];
++        DWORD sid_size = sizeof(sid), domain_size = ARRAY_SIZE(domain);
++        SID_NAME_USE use;
++
++        if (!LookupAccountNameW( NULL, info[i].lgrpi0_name, sid, &sid_size, domain, &domain_size, &use )) continue;
++        aliases[*count].RelativeId = *GetSidSubAuthority( sid, *GetSidSubAuthorityCount( sid ) - 1 );
++        put_string( &aliases[(*count)++].Name, &end, info[i].lgrpi0_name );
++    }
++    if (read) *buffer = aliases;
++    *context = read;
++    NetApiBufferFree( info );
++    return STATUS_SUCCESS;
++}
++
++/* ALIAS_INFORMATION_CLASS and SAMPR_ALIAS_GENERAL_INFORMATION, as [MS-SAMR] 2.2.5 has them */
++enum { AliasGeneralInformation = 1, AliasNameInformation, AliasAdminCommentInformation };
++
++typedef struct
++{
++    UNICODE_STRING Name;
++    ULONG MemberCount;
++    UNICODE_STRING AdminComment;
++} ALIAS_GENERAL_INFORMATION;
++
++/***********************************************************************
++ *           SamQueryInformationAlias   (SAMLIB.@)
++ */
++NTSTATUS WINAPI SamQueryInformationAlias( HANDLE handle, ULONG class, void **buffer )
++{
++    struct sam_object *alias = get_object( handle, SAM_ALIAS );
++    ALIAS_GENERAL_INFORMATION *general;
++    LOCALGROUP_MEMBERS_INFO_0 *members;
++    LOCALGROUP_INFO_1 *info;
++    WCHAR name[257], *end;
++    DWORD read = 0, total;
++
++    TRACE( "%p class %lu\n", handle, class );
++    if (!alias) return STATUS_INVALID_HANDLE;
++    if (!buffer) return STATUS_INVALID_PARAMETER;
++    *buffer = NULL;
++    if (class < AliasGeneralInformation || class > AliasAdminCommentInformation) return STATUS_INVALID_INFO_CLASS;
++    if (!alias_name( alias->rid, name ) || NetLocalGroupGetInfo( NULL, name, 1, (BYTE **)&info ))
++        return STATUS_NO_SUCH_ALIAS;
++    if ((general = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*general) +
++                              (wcslen( info->lgrpi1_name ) + wcslen( info->lgrpi1_comment ) + 2) * sizeof(WCHAR) )))
++    {
++        end = (WCHAR *)(general + 1);
++        if (class == AliasGeneralInformation)
++        {
++            put_string( &general->Name, &end, info->lgrpi1_name );
++            put_string( &general->AdminComment, &end, info->lgrpi1_comment );
++            if (!NetLocalGroupGetMembers( NULL, name, 0, (BYTE **)&members, MAX_PREFERRED_LENGTH, &read, &total, NULL ))
++                NetApiBufferFree( members );
++            general->MemberCount = read;
++        }
++        else put_string( (UNICODE_STRING *)general, &end, class == AliasNameInformation ? info->lgrpi1_name
++                                                                                       : info->lgrpi1_comment );
++        *buffer = general;
++    }
++    NetApiBufferFree( info );
++    return general ? STATUS_SUCCESS : STATUS_NO_MEMORY;
++}
++
++static NTSTATUS change_member( HANDLE handle, PSID member, BOOL add )
++{
++    struct sam_object *alias = get_object( handle, SAM_ALIAS );
++    LOCALGROUP_MEMBERS_INFO_0 info = { member };
++    WCHAR name[257];
++
++    TRACE( "%p %p %d\n", handle, member, add );
++    if (!alias) return STATUS_INVALID_HANDLE;
++    if (!alias_name( alias->rid, name )) return STATUS_NO_SUCH_ALIAS;
++    switch (add ? NetLocalGroupAddMembers( NULL, name, 0, (BYTE *)&info, 1 )
++                : NetLocalGroupDelMembers( NULL, name, 0, (BYTE *)&info, 1 ))
++    {
++    case NERR_Success: return STATUS_SUCCESS;
++    case ERROR_MEMBER_IN_ALIAS: return STATUS_MEMBER_IN_ALIAS;
++    case ERROR_MEMBER_NOT_IN_ALIAS: return STATUS_MEMBER_NOT_IN_ALIAS;
++    case NERR_UserNotFound: return STATUS_NO_SUCH_MEMBER;
++    default: return STATUS_ACCESS_DENIED;
++    }
++}
++
++/***********************************************************************
++ *           SamAddMemberToAlias   (SAMLIB.@)
++ */
++NTSTATUS WINAPI SamAddMemberToAlias( HANDLE alias, PSID member )
++{
++    return change_member( alias, member, TRUE );
++}
++
++/***********************************************************************
++ *           SamRemoveMemberFromAlias   (SAMLIB.@)
++ */
++NTSTATUS WINAPI SamRemoveMemberFromAlias( HANDLE alias, PSID member )
++{
++    return change_member( alias, member, FALSE );
++}
++
+ /* What else Windows 7's shacct.dll may ask, which this SAM has not: refused,
+  * rather than ending the process as a stub does. */
+ #define NOT_HERE(name, params, ...) \
+@@ -545,15 +821,6 @@
+           if (alias) *alias = NULL )
+ NOT_HERE( SamCreateUserInDomain, (HANDLE domain, UNICODE_STRING *name, ACCESS_MASK access, HANDLE *user, ULONG *rid),
+           if (user) *user = NULL )
+-NOT_HERE( SamAddMemberToAlias, (HANDLE alias, PSID member) )
+-NOT_HERE( SamRemoveMemberFromAlias, (HANDLE alias, PSID member) )
+-NOT_HERE( SamGetMembersInAlias, (HANDLE alias, PSID **members, ULONG *count), if (count) *count = 0 )
+-NOT_HERE( SamQueryInformationAlias, (HANDLE alias, ULONG class, void **buffer), if (buffer) *buffer = NULL )
+-NOT_HERE( SamOpenAlias, (HANDLE domain, ACCESS_MASK access, ULONG rid, HANDLE *alias), if (alias) *alias = NULL )
+-NOT_HERE( SamEnumerateAliasesInDomain, (HANDLE domain, ULONG *context, void **buffer, ULONG preferred, ULONG *count),
+-          if (count) *count = 0 )
+-NOT_HERE( SamEnumerateUsersInDomain, (HANDLE domain, ULONG *context, ULONG control, void **buffer, ULONG preferred,
+-                                      ULONG *count), if (count) *count = 0 )
+ NOT_HERE( SamRegisterObjectChangeNotification, (ULONG type, HANDLE event) )
+ NOT_HERE( SamUnregisterObjectChangeNotification, (ULONG type, HANDLE event) )
+ 

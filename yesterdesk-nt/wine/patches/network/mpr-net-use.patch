@@ -1,0 +1,31 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] mpr: what "net use" asks for
+
+Wine before: "net use" of Microsoft's net.exe failed.
+Evidence: net.exe of Windows XP and 7.
+Scope: all programs.
+---
+diff --git a/dlls/mpr/wnet.c b/dlls/mpr/wnet.c
+--- a/dlls/mpr/wnet.c
++++ b/dlls/mpr/wnet.c
+@@ -869,7 +869,10 @@ DWORD WINAPI WNetOpenEnumW( DWORD dwScope, DWORD dwType, DWORD dwUsage,
+                     {
+                         WCHAR subkey[8] = {'N', 'e', 't', 'w', 'o', 'r', 'k', 0};
+ 
+-                        if (RegOpenKeyExW(user_profile, subkey, 0, KEY_READ, &remembered) == ERROR_SUCCESS)
++                        /* without the key nothing is remembered: an enumerator with no entries */
++                        ret = RegOpenKeyExW(user_profile, subkey, 0, KEY_READ, &remembered);
++                        if (ret == ERROR_FILE_NOT_FOUND) remembered = NULL;
++                        if (ret == ERROR_SUCCESS || ret == ERROR_FILE_NOT_FOUND)
+                         {
+                             *lphEnum = _createRememberedEnumerator(dwScope, dwType, remembered);
+                             ret = *lphEnum ? WN_SUCCESS : WN_OUT_OF_MEMORY;
+@@ -1431,7 +1434,7 @@ static DWORD _enumeratorRememberedW(PWNetEnumerator enumerator, DWORD* user_coun
+         ret = RegEnumKeyExW(registry, index, buffer, &len, NULL, NULL, NULL, NULL);
+         if (ret != ERROR_SUCCESS)
+         {
+-            if (ret == ERROR_NO_MORE_ITEMS) ret = WN_SUCCESS;
++            if (ret == ERROR_NO_MORE_ITEMS || !registry) ret = WN_SUCCESS;
+             break;
+         }
+ 

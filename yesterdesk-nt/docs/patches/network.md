@@ -506,3 +506,83 @@ Scope: the Windows 7 shell
 wlanapi: reads the wireless interfaces and the active connection (name, quality, signal strength, channel) from the Linux wireless ioctls, checks them every 3 seconds, and notifies changes (`WlanRegisterNotification`).
 
 Before: when the machine was connected only by wireless, the network icon in the notification area had a red ×.
+
+## `wine-inf-lanmanserver-automatic`
+
+Scope: every program (no opt-in)
+
+wine.inf: `LanmanServer` has start type 2 (automatic), as in Windows.
+
+Before: 3 (manual). The Windows 7 Explorer shows "Share with" only if this service runs.
+
+## `srvcli-share-forwarders`
+
+Scope: every program (no opt-in)
+
+srvcli: `NetShareSetInfo`, `NetServerSetInfo` and `NetConnectionEnum` are forwarded to netapi32.
+
+Before: a call ended the program. Windows 7's File Sharing window made the share and then ended.
+
+Evidence: the window says "Your folder is shared."
+
+## `netapi32-services-and-server`
+
+Scope: every program (no opt-in)
+
+netapi32, wkscli: `NetServiceEnum`, `NetServiceGetInfo`, `NetServiceControl`, `NetServiceInstall` and `NetWkstaTransportEnum` exist, and more information levels of `NetUserModalsGet`, `NetWkstaGetInfo` and `NetServerGetInfo`. An empty server name is this computer.
+
+Before: `net start`, `net user`, `net accounts` and `net config` of Microsoft's `net.exe` failed.
+
+## `mpr-net-use`
+
+Scope: every program (no opt-in)
+
+mpr: answers what `net use` of Microsoft's `net.exe` asks for.
+
+Before: `net use` failed.
+
+## `iphlpapi-tables-of-the-tools`
+
+Scope: every program (no opt-in)
+
+iphlpapi: has the private functions that Microsoft's `netstat`, `ping`, `netsh` and `ipconfig` import. `GetAdaptersAddresses` sets `IP_ADAPTER_DHCP_ENABLED` and gives the real lease.
+
+Before: the flag was never set, and each address had a made-up lease of 60000 s.
+
+## `setupapi-dhcp-lease`
+
+Scope: every program (no opt-in)
+
+setupapi: writes the DHCP server, name servers, domain and lease to `Tcpip\Parameters\Interfaces\{GUID}`. They come from `yesterdesk-nt`'s settings helper (`ipv4-get`).
+
+Before: XP's `ipconfig` said "Autoconfiguration IP Address".
+
+## `ndis-interfaces-of-adapters`
+
+Scope: every program (no opt-in)
+
+ndis.sys: each adapter has its key under `Tcpip\Parameters\Interfaces`, and NetBT answers the question for the WINS servers.
+
+Before: XP's `ipconfig` failed.
+
+## `netman-names-from-guids`
+
+Scope: every program (no opt-in)
+
+netman: `HrLanConnectionNameFromGuidOrPath` and `HrPnpInstanceIdFromGuid` exist. XP's `ipconfig` and `netsh` use them.
+
+## `dnsapi-query-config`
+
+Scope: every program (no opt-in)
+
+dnsapi: `DnsQueryConfigAllocEx` and `DnsFreeConfigStructure` exist, and `DnsFlushResolverCache` succeeds (nothing is cached).
+
+Before: `ipconfig /all` crashed.
+
+## `inetmib1-arp-table`
+
+Scope: every program (no opt-in)
+
+inetmib1: the ARP table is indexed by interface and address, sorted.
+
+Before: `arp -a` showed wrong rows.

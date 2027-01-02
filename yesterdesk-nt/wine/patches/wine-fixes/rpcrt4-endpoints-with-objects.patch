@@ -1,0 +1,50 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] rpcrt4, rpcss: endpoints registered with object UUIDs are found
+
+Windows behavior: RpcEpRegister with a UUID vector registers each object, and
+RpcEpResolveBinding asks for the object of the binding.
+Wine before: it copied the pointers of the vector and not the UUIDs, and did not
+send the object. Only registrations without objects were found.
+Evidence: LogonUI.exe of Windows 7, whose place has such a name.
+Scope: all programs.
+---
+--- a/dlls/rpcrt4/rpc_epmap.c
++++ b/dlls/rpcrt4/rpc_epmap.c
+@@ -240,7 +240,7 @@
+           if (status != RPC_S_OK) break;
+ 
+           if (UuidVector)
+-              memcpy(&entries[i * UuidVector->Count].object, &UuidVector->Uuid[j], sizeof(GUID));
++              memcpy(&entries[i * UuidVector->Count + j].object, UuidVector->Uuid[j], sizeof(GUID));
+           else
+               memset(&entries[i].object, 0, sizeof(entries[i].object));
+           if (Annotation)
+@@ -386,7 +386,7 @@
+           if (status != RPC_S_OK) break;
+ 
+           if (UuidVector)
+-              memcpy(&entries[i * UuidVector->Count + j].object, &UuidVector->Uuid[j], sizeof(GUID));
++              memcpy(&entries[i * UuidVector->Count + j].object, UuidVector->Uuid[j], sizeof(GUID));
+           else
+               memset(&entries[i].object, 0, sizeof(entries[i].object));
+       }
+@@ -438,7 +438,7 @@
+   twr_t *tower;
+   twr_t *towers[4] = { NULL };
+   unsigned32 num_towers, i;
+-  GUID uuid = GUID_NULL;
++  GUID uuid = bind->ObjectUuid;
+   char *resolved_endpoint = NULL;
+ 
+   TRACE("(%p,%p)\n", Binding, IfSpec);
+--- a/programs/rpcss/epmp.c
++++ b/programs/rpcss/epmp.c
+@@ -235,7 +235,7 @@
+             (entry->iface.SyntaxVersion.MinorVersion >= iface.SyntaxVersion.MinorVersion) &&
+             !memcmp(&entry->syntax, &syntax, sizeof(syntax)) &&
+             !strcmp(entry->protseq, protseq) &&
+-            ((!object && IsEqualGUID(&entry->object, &nil_object)) || IsEqualGUID(object, &entry->object)))
++            (IsEqualGUID(&entry->object, &nil_object) || (object && IsEqualGUID(object, &entry->object))))
+         {
+             if (*num_towers < max_towers)
+             {

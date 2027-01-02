@@ -1,0 +1,209 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] advapi32: functions of the Windows 7 logon screen
+
+Purpose: authui.dll and its password provider. LsaLookupNames uses
+LsaLookupNames2. CredProtectW encrypts nothing and says so (CredUnprotected).
+In a session, LsaQueryInformationPolicy for the DNS domain gives only the name
+outside a domain; with a SID, the provider shows the form of a domain.
+Scope: all programs; the DNS domain, sessions (YESTERDESK_NT_EXTERNAL_SHELL).
+---
+--- a/dlls/advapi32/advapi32.spec
++++ b/dlls/advapi32/advapi32.spec
+@@ -107,7 +107,7 @@
+ # @ stub ComputeAccessTokenFromCodeAuthzLevel
+ @ stdcall -import ControlService(long long ptr)
+ # @ stub ControlServiceExA
+-# @ stub ControlServiceExW
++@ stdcall -import ControlServiceExW(long long long ptr)
+ @ stdcall -import ControlTraceA(int64 str ptr long)
+ @ stdcall -import ControlTraceW(int64 wstr ptr long)
+ # @ stub ConvertAccessToSecurityDescriptorA
+@@ -162,14 +162,14 @@
+ @ stdcall CredIsMarshaledCredentialA(str)
+ @ stdcall CredIsMarshaledCredentialW(wstr)
+ # @ stub CredIsProtectedA
+-# @ stub CredIsProtectedW
++@ stdcall CredIsProtectedW(ptr ptr)
+ @ stdcall CredMarshalCredentialA(long ptr ptr)
+ @ stdcall CredMarshalCredentialW(long ptr ptr)
+ @ stub CredProfileLoaded
+ # @ stub CredProfileLoadedEx
+ # @ stub CredProfileUnloaded
+ # @ stub CredProtectA
+-# @ stub CredProtectW
++@ stdcall CredProtectW(long ptr long ptr ptr ptr)
+ @ stdcall CredReadA(str long long ptr)
+ # @ stub CredReadByTokenHandle
+ @ stdcall CredReadDomainCredentialsA(ptr long ptr ptr)
+@@ -181,7 +181,7 @@
+ @ stdcall CredUnmarshalCredentialA(str ptr ptr)
+ @ stdcall CredUnmarshalCredentialW(wstr ptr ptr)
+ # @ stub CredUnprotectA
+-# @ stub CredUnprotectW
++@ stdcall CredUnprotectW(long ptr long ptr ptr)
+ @ stdcall CredWriteA(ptr long)
+ # @ stub CredWriteDomainCredentialsA
+ # @ stub CredWriteDomainCredentialsW
+@@ -592,7 +592,7 @@
+ @ stdcall -import QueryAllTracesW(ptr long ptr)
+ # @ stub QueryLocalUserServiceName
+ # @ stub QueryRecoveryAgentsOnEncryptedFile
+-# @ stub QuerySecurityAccessMask
++@ stdcall -import QuerySecurityAccessMask(long ptr)
+ @ stdcall -import QueryServiceConfig2A(long long ptr long ptr)
+ @ stdcall -import QueryServiceConfig2W(long long ptr long ptr)
+ @ stdcall -import QueryServiceConfigA(long ptr long ptr)
+@@ -750,7 +750,7 @@
+ @ stdcall SetNamedSecurityInfoW(wstr long long ptr ptr ptr ptr)
+ @ stdcall -import SetPrivateObjectSecurity(long ptr ptr ptr long)
+ @ stdcall -import SetPrivateObjectSecurityEx(long ptr ptr long ptr long)
+-# @ stub SetSecurityAccessMask
++@ stdcall -import SetSecurityAccessMask(long ptr)
+ @ stdcall -import SetSecurityDescriptorControl(ptr long long)
+ @ stdcall -import SetSecurityDescriptorDacl(ptr long ptr long)
+ @ stdcall -import SetSecurityDescriptorGroup (ptr ptr long)
+--- a/dlls/advapi32/cred.c
++++ b/dlls/advapi32/cred.c
+@@ -1981,3 +1981,54 @@
+     free(nameW);
+     return res;
+ }
++
++/******************************************************************************
++ * CredIsProtectedW [ADVAPI32.@]
++ *
++ * yesterdesk-nt: nothing is encrypted here, and CredProtectW says so, as its
++ * protection type may. None of these write what they are given to a trace:
++ * it is a password.
++ */
++BOOL WINAPI CredIsProtectedW(LPWSTR credentials, CRED_PROTECTION_TYPE *type)
++{
++    if (!credentials || !type)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    *type = CredUnprotected;
++    return TRUE;
++}
++
++/******************************************************************************
++ * CredUnprotectW [ADVAPI32.@]
++ */
++BOOL WINAPI CredUnprotectW(BOOL as_self, LPWSTR credentials, DWORD size, LPWSTR out, DWORD *out_size)
++{
++    DWORD have;
++
++    if (!credentials || !out_size)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    have = *out_size;
++    *out_size = size;
++    if (!out || have < size)
++    {
++        SetLastError(ERROR_INSUFFICIENT_BUFFER);
++        return FALSE;
++    }
++    memcpy(out, credentials, size * sizeof(WCHAR));
++    return TRUE;
++}
++
++/******************************************************************************
++ * CredProtectW [ADVAPI32.@]
++ */
++BOOL WINAPI CredProtectW(BOOL as_self, LPWSTR credentials, DWORD size, LPWSTR out, DWORD *out_size,
++                         CRED_PROTECTION_TYPE *type)
++{
++    if (type) *type = CredUnprotected;
++    return CredUnprotectW(as_self, credentials, size, out, out_size);
++}
+--- a/dlls/advapi32/lsa.c
++++ b/dlls/advapi32/lsa.c
+@@ -33,6 +33,7 @@
+ #include "advapi32_misc.h"
+ 
+ #include "wine/debug.h"
++#include "wine/yesterdesk_nt.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(advapi);
+ 
+@@ -391,10 +392,32 @@
+     OUT PLSA_REFERENCED_DOMAIN_LIST* ReferencedDomains,
+     OUT PLSA_TRANSLATED_SID* Sids)
+ {
+-    FIXME("(%p,0x%08lx,%p,%p,%p) stub\n", PolicyHandle, Count, Names,
+-          ReferencedDomains, Sids);
++    LSA_TRANSLATED_SID2 *sids;
++    NTSTATUS status;
++    ULONG i;
++
++    TRACE("(%p,0x%08lx,%p,%p,%p)\n", PolicyHandle, Count, Names, ReferencedDomains, Sids);
++
++    status = LsaLookupNames2( PolicyHandle, 0, Count, Names, ReferencedDomains, &sids );
++    if (status != STATUS_SUCCESS && status != STATUS_SOME_NOT_MAPPED && status != STATUS_NONE_MAPPED) return status;
++    if (!(*Sids = malloc( Count * sizeof(**Sids) )))
++    {
++        LsaFreeMemory( *ReferencedDomains );
++        LsaFreeMemory( sids );
++        *ReferencedDomains = NULL;
++        return STATUS_NO_MEMORY;
++    }
++    for (i = 0; i < Count; i++)
++    {
++        UCHAR authorities = sids[i].Use == SidTypeUnknown || sids[i].Use == SidTypeDomain ? 0
++                            : *GetSidSubAuthorityCount( sids[i].Sid );
+ 
+-    return STATUS_NONE_MAPPED;
++        (*Sids)[i].Use = sids[i].Use;
++        (*Sids)[i].RelativeId = authorities ? *GetSidSubAuthority( sids[i].Sid, authorities - 1 ) : 0;
++        (*Sids)[i].DomainIndex = sids[i].DomainIndex;
++    }
++    LsaFreeMemory( sids );
++    return status;
+ }
+ 
+ static BOOL lookup_name( LSA_UNICODE_STRING *name, SID *sid, DWORD *sid_size, WCHAR *domain,
+@@ -907,6 +930,14 @@
+                 TRACE("setting Name to %s\n", debugstr_w(xdi->info.Name.Buffer));
+             }
+ 
++            /* yesterdesk-nt: outside a domain only the name is set; with a SID, Windows 7's
++             * password provider shows the form of a domain and no users. */
++            if (yesterdesk_nt_external_shell())
++            {
++                *Buffer = xdi;
++                break;
++            }
++
+             dwSize = 256;
+             if (GetComputerNameExW(ComputerNameDnsDomain, xdi->dns_domain_name, &dwSize))
+             {
+--- a/include/wincred.h
++++ b/include/wincred.h
+@@ -160,6 +160,14 @@
+ DECL_WINELIB_TYPE_AW(CREDUI_INFO)
+ DECL_WINELIB_TYPE_AW(PCREDUI_INFO)
+ 
++typedef enum _CRED_PROTECTION_TYPE
++{
++    CredUnprotected,
++    CredUserProtection,
++    CredTrustedProtection,
++    CredForSystemProtection
++} CRED_PROTECTION_TYPE, *PCRED_PROTECTION_TYPE;
++
+ typedef enum _CRED_MARSHAL_TYPE
+ {
+     CertCredential = 1,
+@@ -262,6 +270,9 @@
+ WINADVAPI BOOL  WINAPI CredIsMarshaledCredentialA(LPCSTR);
+ WINADVAPI BOOL  WINAPI CredIsMarshaledCredentialW(LPCWSTR);
+ #define                CredIsMarshaledCredential WINELIB_NAME_AW(CredIsMarshaledCredential)
++WINADVAPI BOOL  WINAPI CredIsProtectedW(LPWSTR,CRED_PROTECTION_TYPE *);
++WINADVAPI BOOL  WINAPI CredProtectW(BOOL,LPWSTR,DWORD,LPWSTR,DWORD *,CRED_PROTECTION_TYPE *);
++WINADVAPI BOOL  WINAPI CredUnprotectW(BOOL,LPWSTR,DWORD,LPWSTR,DWORD *);
+ WINADVAPI BOOL  WINAPI CredMarshalCredentialA(CRED_MARSHAL_TYPE,PVOID,LPSTR *);
+ WINADVAPI BOOL  WINAPI CredMarshalCredentialW(CRED_MARSHAL_TYPE,PVOID,LPWSTR *);
+ #define                CredMarshalCredential WINELIB_NAME_AW(CredMarshalCredential)

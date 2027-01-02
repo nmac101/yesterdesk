@@ -1,0 +1,78 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] ndis.sys: the key of each interface, and the WINS question
+
+Wine before: an adapter had no Interfaces\{GUID} key, and NetBT did not answer the
+question for the WINS servers. ipconfig of Windows XP failed.
+Scope: all programs.
+---
+diff --git a/dlls/ndis.sys/main.c b/dlls/ndis.sys/main.c
+--- a/dlls/ndis.sys/main.c
++++ b/dlls/ndis.sys/main.c
+@@ -273,6 +273,8 @@ static NTSTATUS start_stats( IRP *irp, const MIB_IF_ROW2 *netdev )
+  * Network Connections' Repair makes, as nbtstat -R and -RR do: the remote
+  * names' cache purged, the local names released and registered again. */
+ #define IOCTL_NETBT_PURGE_CACHE          CTL_CODE(FILE_DEVICE_TRANSPORT, 30, METHOD_BUFFERED, FILE_ANY_ACCESS)
++/* the WINS servers, which ipconfig asks for: the first, the second, the number of others and these */
++#define IOCTL_NETBT_GET_WINS_ADDR        CTL_CODE(FILE_DEVICE_TRANSPORT, 38, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
+ #define IOCTL_NETBT_NAME_RELEASE_REFRESH CTL_CODE(FILE_DEVICE_TRANSPORT, 51, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ 
+ /* An interface's NetBIOS over TCP/IP device. Wine has no NetBIOS name cache
+@@ -280,10 +282,23 @@ static NTSTATUS start_stats( IRP *irp, const MIB_IF_ROW2 *netdev )
+ static NTSTATUS netbt_ioctl( DEVICE_OBJECT *device, IRP *irp )
+ {
+     IO_STACK_LOCATION *irpsp = IoGetCurrentIrpStackLocation( irp );
++    ULONG size = irpsp->Parameters.DeviceIoControl.OutputBufferLength;
+     NTSTATUS status;
++    void *wins;
+ 
++    irp->IoStatus.Information = 0;
+     switch (irpsp->Parameters.DeviceIoControl.IoControlCode)
+     {
++    case IOCTL_NETBT_GET_WINS_ADDR:
++        if (!irp->MdlAddress || !(wins = MmGetSystemAddressForMdlSafe( irp->MdlAddress, NormalPagePriority )))
++            status = STATUS_BUFFER_TOO_SMALL;
++        else
++        {
++            memset( wins, 0, size );  /* none */
++            irp->IoStatus.Information = size;
++            status = STATUS_SUCCESS;
++        }
++        break;
+     case IOCTL_NETBT_PURGE_CACHE:
+     case IOCTL_NETBT_NAME_RELEASE_REFRESH:
+         TRACE( "ioctl %lx\n", irpsp->Parameters.DeviceIoControl.IoControlCode );
+@@ -295,7 +310,6 @@ static NTSTATUS netbt_ioctl( DEVICE_OBJECT *device, IRP *irp )
+         break;
+     }
+     irp->IoStatus.Status = status;
+-    irp->IoStatus.Information = 0;
+     IoCompleteRequest( irp, IO_NO_INCREMENT );
+     return status;
+ }
+@@ -335,7 +349,8 @@ static NTSTATUS WINAPI ndis_ioctl(DEVICE_OBJECT *device, IRP *irp)
+ static void add_key(const WCHAR *guidstrW, const MIB_IF_ROW2 *netdev)
+ {
+     HKEY card_key;
+-    WCHAR keynameW[100];
++    WCHAR keynameW[128];
++    DWORD created, dhcp = 1;
+ 
+     swprintf( keynameW, ARRAY_SIZE(keynameW), L"Software\\Microsoft\\Windows NT\\CurrentVersion\\NetworkCards\\%d", netdev->InterfaceIndex );
+     if (RegCreateKeyExW( HKEY_LOCAL_MACHINE, keynameW, 0, NULL,
+@@ -345,6 +360,16 @@ static void add_key(const WCHAR *guidstrW, const MIB_IF_ROW2 *netdev)
+         RegSetValueExW( card_key, L"ServiceName", 0, REG_SZ, (BYTE *)guidstrW, (lstrlenW(guidstrW) + 1) * sizeof(WCHAR) );
+         RegCloseKey( card_key );
+     }
++
++    /* TCP/IP's settings of the adapter: Windows XP's ipconfig ends without them */
++    swprintf( keynameW, ARRAY_SIZE(keynameW), L"System\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\%s", guidstrW );
++    if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, keynameW, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &card_key, &created ))
++    {
++        /* as iphlpapi takes an adapter that has no settings here */
++        if (created == REG_CREATED_NEW_KEY)
++            RegSetValueExW( card_key, L"EnableDHCP", 0, REG_DWORD, (BYTE *)&dhcp, sizeof(dhcp) );
++        RegCloseKey( card_key );
++    }
+ }
+ 
+ static int add_device(DRIVER_OBJECT *driver, const WCHAR *guidstrW, MIB_IF_ROW2 *netdev)

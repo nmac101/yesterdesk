@@ -1,0 +1,79 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] sechost: ControlServiceExW
+
+Purpose: sc.exe of Windows 7.
+Windows behavior: as ControlService, with a reason for the stop.
+Scope: all programs.
+---
+diff --git a/dlls/sechost/sechost.spec b/dlls/sechost/sechost.spec
+--- a/dlls/sechost/sechost.spec
++++ b/dlls/sechost/sechost.spec
+@@ -27,7 +27,7 @@
+ @ stdcall CloseTrace(int64)
+ @ stdcall ControlService(long long ptr)
+ @ stub ControlServiceExA
+-@ stub ControlServiceExW
++@ stdcall ControlServiceExW(long long long ptr)
+ @ stdcall ControlTraceA(int64 str ptr long)
+ @ stdcall ControlTraceW(int64 wstr ptr long)
+ @ stub ConvertSDToStringSDRootDomainW
+diff --git a/dlls/sechost/service.c b/dlls/sechost/service.c
+--- a/dlls/sechost/service.c
++++ b/dlls/sechost/service.c
+@@ -1103,6 +1103,30 @@ BOOL WINAPI DECLSPEC_HOTPATCH ControlService( SC_HANDLE service, DWORD control,
+     return set_error( err );
+ }
+ 
++/******************************************************************************
++ *     ControlServiceExW   (sechost.@)
++ *
++ * The reason and its comment, which Windows writes to the event log, are only checked.
++ */
++BOOL WINAPI DECLSPEC_HOTPATCH ControlServiceExW( SC_HANDLE service, DWORD control, DWORD level, void *params )
++{
++    SERVICE_CONTROL_STATUS_REASON_PARAMSW *reason = params;
++    SERVICE_STATUS status;
++    DWORD needed;
++
++    TRACE( "%p %ld %ld %p\n", service, control, level, params );
++
++    if (level != SERVICE_CONTROL_STATUS_REASON_INFO) return set_error( ERROR_INVALID_LEVEL );
++    if (!params) return set_error( ERROR_INVALID_PARAMETER );
++    if (!ControlService( service, control, &status )) return FALSE;
++    if (!QueryServiceStatusEx( service, SC_STATUS_PROCESS_INFO, (BYTE *)&reason->ServiceStatus,
++                               sizeof(reason->ServiceStatus), &needed ))
++        reason->ServiceStatus.dwProcessId = reason->ServiceStatus.dwServiceFlags = 0;
++    /* the state that the control left, as from ControlService */
++    memcpy( &reason->ServiceStatus, &status, sizeof(status) );
++    return TRUE;
++}
++
+ /******************************************************************************
+  *     QueryServiceStatus   (sechost.@)
+  */
+diff --git a/include/winsvc.h b/include/winsvc.h
+--- a/include/winsvc.h
++++ b/include/winsvc.h
+@@ -164,6 +164,14 @@ typedef struct _SERVICE_STATUS_PROCESS
+   DWORD dwServiceFlags;
+ } SERVICE_STATUS_PROCESS, *LPSERVICE_STATUS_PROCESS;
+ 
++#define SERVICE_CONTROL_STATUS_REASON_INFO 1
++
++typedef struct _SERVICE_CONTROL_STATUS_REASON_PARAMSW {
++  DWORD dwReason;
++  LPWSTR pszComment;
++  SERVICE_STATUS_PROCESS ServiceStatus;
++} SERVICE_CONTROL_STATUS_REASON_PARAMSW, *PSERVICE_CONTROL_STATUS_REASON_PARAMSW;
++
+ #define SERVICE_NOTIFY_STATUS_CHANGE 2
+ 
+ #define SERVICE_NOTIFY_STOPPED 0x1
+@@ -394,6 +402,7 @@ WINADVAPI BOOL        WINAPI ChangeServiceConfig2W(SC_HANDLE,DWORD,LPVOID);
+ #define                      ChangeServiceConfig2 WINELIB_NAME_AW(ChangeServiceConfig2)
+ WINADVAPI BOOL        WINAPI CloseServiceHandle(SC_HANDLE);
+ WINADVAPI BOOL        WINAPI ControlService(SC_HANDLE,DWORD,LPSERVICE_STATUS);
++WINADVAPI BOOL        WINAPI ControlServiceExW(SC_HANDLE,DWORD,DWORD,void*);
+ WINADVAPI SC_HANDLE   WINAPI CreateServiceA(SC_HANDLE,LPCSTR,LPCSTR,DWORD,DWORD,DWORD,DWORD,LPCSTR,LPCSTR,LPDWORD,LPCSTR,LPCSTR,LPCSTR);
+ WINADVAPI SC_HANDLE   WINAPI CreateServiceW(SC_HANDLE,LPCWSTR,LPCWSTR,DWORD,DWORD,DWORD,DWORD,LPCWSTR,LPCWSTR,LPDWORD,LPCWSTR,LPCWSTR,LPCWSTR);
+ #define                      CreateService WINELIB_NAME_AW(CreateService)

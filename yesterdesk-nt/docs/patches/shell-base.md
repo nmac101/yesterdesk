@@ -498,3 +498,53 @@ kernelbase: the system's error messages are those of the user's own Windows. Set
 Before: Wine's own sentences, for example "Module not found." in place of "The specified module could not be found.", and no network messages.
 
 Evidence: 3844 of 3846 messages are the same as on Windows 7 SP1. The other two (15023, 15024) show `%1!s!` in place of `%1`, only with `FORMAT_MESSAGE_IGNORE_INSERTS`.
+
+## `ntdll-program-version-of-winemsiexec`
+
+Scope: sessions (`ShellPaths`)
+
+ntdll: `winemsiexec.exe` gets `ProgramVersion`, like `msiexec.exe`, so that the custom actions of a package find the same Windows as its conditions.
+
+## `shell32-xp-about`
+
+Scope: 32-bit programs in the XP session.
+
+shell32, kernelbase: `ShellAboutW` calls the one in XP's own shell32.dll (`C:\xp\native\shell32.dll`), which gets version 5.1.2600 "Service Pack 3" from `GetVersionExW`.
+
+Before: `winver` and Help > About showed Wine's dialog with "Running on wine-11.0" and the list of Wine's authors.
+
+Windows: the dialog is shell32's own, with XP's banner, version, build and owner.
+
+Evidence: `winver`, Notepad, Calculator, Paint and Registry Editor in the XP session. Windows 7's About is unchanged.
+
+## `control-xp-wine-appwiz`
+
+Scope: sessions where `control.exe` starts Control Panel items in the shell's rundll32.exe.
+
+control: `appwiz.cpl install_gecko` and `appwiz.cpl install_mono` stay in Wine's `control.exe`, which keeps Wine's appwiz.cpl.
+
+Before: they would go to XP's appwiz.cpl, which does not know them.
+
+Evidence: `+loaddll` shows the builtin appwiz.cpl for both commands.
+
+## `kernelbase-xp-error-report`
+
+Scope: 32-bit programs in the XP session.
+
+kernelbase, faultrep: an unhandled exception goes to `ReportFault` of XP's faultrep.dll before a debugger starts. A debugger starts only when `ReportFault` asks for one or could not show its window. Wine's own `ReportFault` returns `frrvErrNoDW`, because it shows none.
+
+Before: Wine's "Program Error" window and the "Wine Debugger" console opened.
+
+Windows: XP shows the error reporting window of `dwwin.exe`.
+
+Evidence: a program with a page fault shows XP's window and ends after Close. The policy `DWNeverUpload` removes the Send button.
+
+## `shell32-assoc-getkey`
+
+Scope: every program (no opt-in)
+
+shell32: `IQueryAssociations::GetKey` returns the key of the class.
+
+Before: it was a stub, and `OpenURL` of ieframe.dll said "Unable to open Internet Shortcut".
+
+Evidence: `tests/ie-calls.c`. A `.url` file opens the Linux browser.

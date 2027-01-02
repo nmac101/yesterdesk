@@ -1,0 +1,225 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] advapi32: InitiateSystemShutdown counts down and can be aborted
+
+Windows behavior: ERROR_SHUTDOWN_IN_PROGRESS for a second request and
+ERROR_NO_SHUTDOWN_IN_PROGRESS for an abort without one.
+Wine before: stubs. Not done: other computers, and showing the message.
+Evidence: "shutdown /a" on Windows 7 SP1; "/s /t" and "/r /t" in the session.
+Scope: all programs.
+---
+diff --git a/dlls/advapi32/advapi.c b/dlls/advapi32/advapi.c
+--- a/dlls/advapi32/advapi.c
++++ b/dlls/advapi32/advapi.c
+@@ -123,6 +123,55 @@ BOOL WINAPI IsTextUnicode( LPCVOID buf, INT len, LPINT flags )
+ }
+ 
+ 
++/* A shutdown's time runs in wineboot, which has an event of this name until then. */
++#define SHUTDOWN_EVENT L"__wine_shutdown_timer"
++
++static BOOL is_local_machine( const WCHAR *name )
++{
++    WCHAR local[MAX_COMPUTERNAME_LENGTH + 1];
++    DWORD size = ARRAY_SIZE( local );
++
++    if (!name || !*name) return TRUE;
++    while (*name == '\\') name++;
++    return GetComputerNameW( local, &size ) && !wcsicmp( name, local );
++}
++
++static DWORD start_shutdown( const WCHAR *machine, const WCHAR *message, DWORD seconds, BOOL force, BOOL reboot )
++{
++    SECURITY_ATTRIBUTES inherit = { sizeof(inherit), NULL, TRUE };
++    STARTUPINFOW si = { sizeof(si) };
++    WCHAR app[MAX_PATH], cmdline[MAX_PATH + 64];
++    PROCESS_INFORMATION pi;
++    DWORD err = ERROR_SUCCESS;
++    HANDLE event;
++    void *redir;
++
++    TRACE( "%s %s %lu %d %d\n", debugstr_w(machine), debugstr_w(message), seconds, force, reboot );
++
++    if (!is_local_machine( machine )) return ERROR_BAD_NETPATH;
++    if (message && *message) FIXME( "message %s not shown\n", debugstr_w(message) );
++    if (!(event = CreateEventW( &inherit, TRUE, FALSE, SHUTDOWN_EVENT ))) return GetLastError();
++    if (GetLastError() == ERROR_ALREADY_EXISTS)
++    {
++        CloseHandle( event );
++        return ERROR_SHUTDOWN_IN_PROGRESS;
++    }
++    GetSystemDirectoryW( app, MAX_PATH - ARRAY_SIZE(L"\\wineboot.exe") );
++    lstrcatW( app, L"\\wineboot.exe" );
++    swprintf( cmdline, ARRAY_SIZE(cmdline), L"%s --shutdown-timer %lu %lu%s%s", app, HandleToUlong(event), seconds,
++              force ? L" --force" : L"", reboot ? L" --restart" : L"" );
++    Wow64DisableWow64FsRedirection( &redir );
++    if (!CreateProcessW( app, cmdline, NULL, NULL, TRUE, DETACHED_PROCESS, NULL, NULL, &si, &pi )) err = GetLastError();
++    else
++    {
++        CloseHandle( pi.hProcess );
++        CloseHandle( pi.hThread );
++    }
++    Wow64RevertWow64FsRedirection( redir );
++    CloseHandle( event );
++    return err;
++}
++
+ /******************************************************************************
+  * AbortSystemShutdownA [ADVAPI32.@]
+  *
+@@ -135,13 +184,14 @@ BOOL WINAPI IsTextUnicode( LPCVOID buf, INT len, LPINT flags )
+  *  Success: TRUE.
+  *  Failure: FALSE.
+  *
+- * NOTES
+- *  The Wine implementation of this function is a harmless stub.
+  */
+ BOOL WINAPI AbortSystemShutdownA( LPSTR lpMachineName )
+ {
+-    TRACE("stub %s (harmless)\n", debugstr_a(lpMachineName));
+-    return TRUE;
++    WCHAR *machine = strdupAW( lpMachineName );
++    BOOL ret = AbortSystemShutdownW( machine );
++
++    free( machine );
++    return ret;
+ }
+ 
+ /******************************************************************************
+@@ -151,8 +201,23 @@ BOOL WINAPI AbortSystemShutdownA( LPSTR lpMachineName )
+  */
+ BOOL WINAPI AbortSystemShutdownW( LPWSTR lpMachineName )
+ {
+-    TRACE("stub %s (harmless)\n", debugstr_w(lpMachineName));
+-    return TRUE;
++    HANDLE event;
++    BOOL ret;
++
++    TRACE( "%s\n", debugstr_w(lpMachineName) );
++    if (!is_local_machine( lpMachineName ))
++    {
++        SetLastError( ERROR_BAD_NETPATH );
++        return FALSE;
++    }
++    if (!(event = OpenEventW( EVENT_MODIFY_STATE, FALSE, SHUTDOWN_EVENT )))
++    {
++        SetLastError( ERROR_NO_SHUTDOWN_IN_PROGRESS );
++        return FALSE;
++    }
++    ret = SetEvent( event );
++    CloseHandle( event );
++    return ret;
+ }
+ 
+ /******************************************************************************
+@@ -183,10 +248,12 @@ BOOL WINAPI InitiateSystemShutdownExA( LPSTR lpMachineName, LPSTR lpMessage,
+          DWORD dwTimeout, BOOL bForceAppsClosed, BOOL bRebootAfterShutdown,
+          DWORD dwReason)
+ {
+-     FIXME("%s %s %ld %d %d %#lx\n", debugstr_a(lpMachineName),
+-            debugstr_a(lpMessage), dwTimeout, bForceAppsClosed,
+-            bRebootAfterShutdown, dwReason);
+-     return TRUE;
++    WCHAR *machine = strdupAW( lpMachineName ), *message = strdupAW( lpMessage );
++    BOOL ret = InitiateSystemShutdownExW( machine, message, dwTimeout, bForceAppsClosed, bRebootAfterShutdown, dwReason );
++
++    free( machine );
++    free( message );
++    return ret;
+ } 
+ 
+ /******************************************************************************
+@@ -198,10 +265,10 @@ BOOL WINAPI InitiateSystemShutdownExW( LPWSTR lpMachineName, LPWSTR lpMessage,
+          DWORD dwTimeout, BOOL bForceAppsClosed, BOOL bRebootAfterShutdown,
+          DWORD dwReason)
+ {
+-     FIXME("%s %s %ld %d %d %#lx\n", debugstr_w(lpMachineName),
+-            debugstr_w(lpMessage), dwTimeout, bForceAppsClosed,
+-            bRebootAfterShutdown, dwReason);
+-     return TRUE;
++    DWORD err = start_shutdown( lpMachineName, lpMessage, dwTimeout, bForceAppsClosed, bRebootAfterShutdown );
++
++    if (err) SetLastError( err );
++    return !err;
+ } 
+ 
+ BOOL WINAPI InitiateSystemShutdownA( LPSTR lpMachineName, LPSTR lpMessage, DWORD dwTimeout,
+@@ -225,8 +292,12 @@ BOOL WINAPI InitiateSystemShutdownW( LPWSTR lpMachineName, LPWSTR lpMessage, DWO
+  */
+ DWORD WINAPI InitiateShutdownA(char *name, char *message, DWORD seconds, DWORD flags, DWORD reason)
+ {
+-    FIXME("%s, %s, %ld, %ld, %ld stub\n", debugstr_a(name), debugstr_a(message), seconds, flags, reason);
+-    return ERROR_CALL_NOT_IMPLEMENTED;
++    WCHAR *nameW = strdupAW( name ), *messageW = strdupAW( message );
++    DWORD err = InitiateShutdownW( nameW, messageW, seconds, flags, reason );
++
++    free( nameW );
++    free( messageW );
++    return err;
+ }
+ 
+ /***********************************************************************
+@@ -234,8 +305,9 @@ DWORD WINAPI InitiateShutdownA(char *name, char *message, DWORD seconds, DWORD f
+  */
+ DWORD WINAPI InitiateShutdownW(WCHAR *name, WCHAR *message, DWORD seconds, DWORD flags, DWORD reason)
+ {
+-    FIXME("%s, %s, %ld, %ld, %ld stub\n", debugstr_w(name), debugstr_w(message), seconds, flags, reason);
+-    return ERROR_CALL_NOT_IMPLEMENTED;
++    TRACE( "flags %#lx reason %#lx\n", flags, reason );
++    return start_shutdown( name, message, seconds, flags & (SHUTDOWN_FORCE_OTHERS | SHUTDOWN_FORCE_SELF),
++                           flags & (SHUTDOWN_RESTART | SHUTDOWN_RESTARTAPPS) );
+ }
+ 
+ BOOL WINAPI LogonUserA( LPCSTR lpszUsername, LPCSTR lpszDomain, LPCSTR lpszPassword,
+diff --git a/include/winreg.h b/include/winreg.h
+--- a/include/winreg.h
++++ b/include/winreg.h
+@@ -94,6 +94,15 @@ typedef LONG LSTATUS;
+ WINADVAPI BOOL      WINAPI AbortSystemShutdownA(LPSTR);
+ WINADVAPI BOOL      WINAPI AbortSystemShutdownW(LPWSTR);
+ #define                    AbortSystemShutdown WINELIB_NAME_AW(AbortSystemShutdown)
++#define SHUTDOWN_FORCE_OTHERS    0x00000001
++#define SHUTDOWN_FORCE_SELF      0x00000002
++#define SHUTDOWN_RESTART         0x00000004
++#define SHUTDOWN_POWEROFF        0x00000008
++#define SHUTDOWN_NOREBOOT        0x00000010
++#define SHUTDOWN_GRACE_OVERRIDE  0x00000020
++#define SHUTDOWN_INSTALL_UPDATES 0x00000040
++#define SHUTDOWN_RESTARTAPPS     0x00000080
++
+ WINADVAPI DWORD     WINAPI InitiateShutdownA(char*,char*,DWORD,DWORD,DWORD);
+ WINADVAPI DWORD     WINAPI InitiateShutdownW(WCHAR*,WCHAR*,DWORD,DWORD,DWORD);
+ #define                    InitiateShutdown WINELIB_NAME_AW(InitiateShutdown)
+diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -2001,6 +2001,20 @@ static void usage( int status )
+     exit( status );
+ }
+ 
++/* advapi32's InitiateSystemShutdown: wait the time, unless EVENT says that it is aborted */
++static int shutdown_timer( HANDLE event, DWORD seconds, int argc, char **argv )
++{
++    UINT flags = EWX_POWEROFF;
++
++    for (; argc; argc--, argv++)
++    {
++        if (!strcmp( *argv, "--restart" )) flags = (flags & ~EWX_POWEROFF) | EWX_REBOOT;
++        else if (!strcmp( *argv, "--force" )) flags |= EWX_FORCEIFHUNG;
++    }
++    if (WaitForSingleObject( event, seconds >= INFINITE / 1000 ? INFINITE - 1 : seconds * 1000 ) != WAIT_TIMEOUT) return 0;
++    return !ExitWindowsEx( flags, 0 );
++}
++
+ int __cdecl main( int argc, char *argv[] )
+ {
+     /* First, set the current directory to SystemRoot */
+@@ -2042,6 +2056,9 @@ int __cdecl main( int argc, char *argv[] )
+         Wow64RevertWow64FsRedirection( redir );
+     }
+ 
++    if (argc >= 4 && !strcmp( argv[1], "--shutdown-timer" ))
++        return shutdown_timer( ULongToHandle( strtoul( argv[2], NULL, 10 ) ), strtoul( argv[3], NULL, 10 ), argc - 4, argv + 4 );
++
+     for (i = 1; i < argc; i++)
+     {
+         if (argv[i][0] != '-') continue;

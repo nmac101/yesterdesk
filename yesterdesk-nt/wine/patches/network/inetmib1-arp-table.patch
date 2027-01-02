@@ -1,0 +1,98 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] inetmib1: the rows of the ARP table
+
+Windows behavior: the index is the interface and the address, sorted (RFC 1213).
+Wine before: the rows were read and indexed wrongly.
+Evidence: "arp -a".
+Scope: all programs.
+---
+diff --git a/dlls/inetmib1/main.c b/dlls/inetmib1/main.c
+--- a/dlls/inetmib1/main.c
++++ b/dlls/inetmib1/main.c
+@@ -457,8 +457,13 @@ static AsnInteger32 getItemAndInstanceFromTable(AsnObjectIdentifier *oid,
+ 
+                 *instance = findNextOidInTable(&instanceOid, table,
+                     tableEntrySize, makeKey, compare);
++                /* After the last instance comes the first one of the next item,
++                 * which the map of the items does not have after the last. */
+                 if (!*instance || *instance > table->numEntries)
+-                    ret = SNMP_ERRORSTATUS_NOSUCHNAME;
++                {
++                    ++*item;
++                    *instance = 1;
++                }
+             }
+         }
+         else
+@@ -931,6 +936,23 @@ static struct structToAsnValue mib2IpNetMap[] = {
+     { FIELD_OFFSET(MIB_IPNETROW, dwType), copyInt },
+ };
+ 
++static void oidToIpNetRow(AsnObjectIdentifier *oid, void *dst)
++{
++    AsnObjectIdentifier addr = { oid->idLength - 1, oid->ids + 1 };
++    MIB_IPNETROW *row = dst;
++
++    row->dwIndex = oid->ids[0];
++    row->dwAddr = oidToIpAddr(&addr);
++}
++
++static int __cdecl compareIpNetRow(const void *a, const void *b)
++{
++    const MIB_IPNETROW *rowA = a, *rowB = b;
++    int ret = DWORD_cmp(rowA->dwIndex, rowB->dwIndex);
++
++    return ret ? ret : DWORD_cmp(ntohl(rowA->dwAddr), ntohl(rowB->dwAddr));
++}
++
+ static void mib2IpNetInit(void)
+ {
+     DWORD size = 0, ret = GetIpNetTable(NULL, &size, FALSE);
+@@ -940,7 +962,11 @@ static void mib2IpNetInit(void)
+         MIB_IPNETTABLE *table = HeapAlloc(GetProcessHeap(), 0, size);
+         if (table)
+         {
+-            if (!GetIpNetTable(table, &size, FALSE)) ipNetTable = table;
++            if (!GetIpNetTable(table, &size, FALSE))
++            {
++                ipNetTable = table;
++                qsort(table->table, table->dwNumEntries, sizeof(table->table[0]), compareIpNetRow);
++            }
+             else HeapFree(GetProcessHeap(), 0, table );
+         }
+     }
+@@ -970,8 +996,11 @@ static BOOL mib2IpNetQuery(BYTE bPduType, SnmpVarBind *pVarBind,
+         {
+             UINT tableIndex = 0, item = 0;
+ 
+-            *pErrorStatus = getItemAndIntegerInstanceFromOid(&pVarBind->name,
+-                &myOid, bPduType, &item, &tableIndex);
++            /* ipNetToMediaEntry's index is the interface and the address (RFC 1213) */
++            *pErrorStatus = getItemAndInstanceFromTable(&pVarBind->name,
++                &myOid, 5, bPduType, (struct GenericTable *)ipNetTable,
++                sizeof(MIB_IPNETROW), oidToIpNetRow, compareIpNetRow, &item,
++                &tableIndex);
+             if (!*pErrorStatus)
+             {
+                 assert(tableIndex);
+@@ -982,10 +1011,17 @@ static BOOL mib2IpNetQuery(BYTE bPduType, SnmpVarBind *pVarBind,
+                 {
+                     *pErrorStatus = mapStructEntryToValue(mib2IpNetMap,
+                         DEFINE_SIZEOF(mib2IpNetMap),
+-                        &ipNetTable[tableIndex - 1], item, pVarBind);
++                        &ipNetTable->table[tableIndex - 1], item, pVarBind);
+                     if (!*pErrorStatus && bPduType == SNMP_PDU_GETNEXT)
+-                        ret = setOidWithItemAndInteger(&pVarBind->name, &myOid,
+-                            item, tableIndex);
++                    {
++                        const MIB_IPNETROW *row = &ipNetTable->table[tableIndex - 1];
++                        UINT ids[5] = { row->dwIndex, row->dwAddr & 0xff, (row->dwAddr >> 8) & 0xff,
++                                        (row->dwAddr >> 16) & 0xff, row->dwAddr >> 24 };
++                        AsnObjectIdentifier instance = DEFINE_OID(ids);
++
++                        ret = setOidWithItem(&pVarBind->name, &myOid, item) &&
++                              SnmpUtilOidAppend(&pVarBind->name, &instance);
++                    }
+                 }
+             }
+         }

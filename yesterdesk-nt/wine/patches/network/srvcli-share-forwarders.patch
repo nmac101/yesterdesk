@@ -1,0 +1,38 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] srvcli: NetShareSetInfo, NetServerSetInfo and NetConnectionEnum
+
+Wine before: the three were stubs that end the program. File Sharing of Windows 7
+ended after it had made the share.
+Change: forward them to netapi32, like the other functions.
+Scope: all programs.
+---
+diff --git a/dlls/srvcli/srvcli.spec b/dlls/srvcli/srvcli.spec
+--- a/dlls/srvcli/srvcli.spec
++++ b/dlls/srvcli/srvcli.spec
+@@ -23,7 +23,7 @@
+ @ stub LocalShareGetInfo
+ @ stub LocalShareGetInfoEx
+ @ stub LocalShareSetInfo
+-@ stub NetConnectionEnum
++@ stdcall NetConnectionEnum(wstr wstr long ptr long ptr ptr ptr) netapi32.NetConnectionEnum
+ @ stub NetFileClose
+ @ stdcall NetFileEnum(wstr wstr wstr long ptr long ptr ptr ptr) netapi32.NetFileEnum
+ @ stub NetFileGetInfo
+@@ -35,7 +35,7 @@
+ @ stub NetServerComputerNameDel
+ @ stdcall NetServerDiskEnum(wstr long ptr long ptr ptr ptr) netapi32.NetServerDiskEnum
+ @ stdcall NetServerGetInfo(wstr long ptr) netapi32.NetServerGetInfo
+-@ stub NetServerSetInfo
++@ stdcall NetServerSetInfo(wstr long ptr ptr) netapi32.NetServerSetInfo
+ @ stub NetServerStatisticsGet
+ @ stub NetServerTransportAdd
+ @ stub NetServerTransportAddEx
+@@ -52,7 +52,7 @@
+ @ stdcall NetShareEnum(wstr long ptr long ptr ptr ptr) netapi32.NetShareEnum
+ @ stub NetShareEnumSticky
+ @ stdcall NetShareGetInfo(wstr wstr long ptr) netapi32.NetShareGetInfo
+-@ stub NetShareSetInfo
++@ stdcall NetShareSetInfo(wstr wstr long ptr ptr) netapi32.NetShareSetInfo
+ @ stub NetpsNameCanonicalize
+ @ stub NetpsNameCompare
+ @ stub NetpsNameValidate

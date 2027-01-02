@@ -1,0 +1,27 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] user32: no icon in the file gives no handle
+
+Wine before: PrivateExtractIconExW left uninitialised handles. XP's Add or Remove
+Programs drew a huge empty row for a program without an icon.
+Evidence: tests/expand-paths.c.
+Scope: all programs.
+---
+diff --git a/dlls/user32/exticon.c b/dlls/user32/exticon.c
+--- a/dlls/user32/exticon.c
++++ b/dlls/user32/exticon.c
+@@ -681,9 +681,14 @@ UINT WINAPI PrivateExtractIconExW (
+ 	  /* get the number of icons */
+ 	  return ICO_ExtractIconExW(lpwstrFile, NULL, 0, 0, 0, 0, NULL, LR_DEFAULTCOLOR);
+ 
++	/* yesterdesk-nt: no icon in the file gives no handle. XP's Add or Remove Programs
++	 * looks at the handle, not at the result. */
++	if (phIconLarge) memset(phIconLarge, 0, nIcons * sizeof(*phIconLarge));
++	if (phIconSmall) memset(phIconSmall, 0, nIcons * sizeof(*phIconSmall));
++
+ 	if (nIcons == 1 && phIconSmall && phIconLarge)
+ 	{
+-	  HICON hIcon[2];
++	  HICON hIcon[2] = { 0 };
+ 	  cxicon = GetSystemMetrics(SM_CXICON);
+ 	  cyicon = GetSystemMetrics(SM_CYICON);
+ 	  cxsmicon = GetSystemMetrics(SM_CXSMICON);

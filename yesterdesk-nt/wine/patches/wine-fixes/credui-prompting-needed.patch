@@ -1,0 +1,42 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] credui: SspiIsPromptingNeeded
+
+Purpose: schtasks.exe of Windows 7.
+Scope: all programs.
+---
+diff --git a/dlls/credui/credui.spec b/dlls/credui/credui.spec
+--- a/dlls/credui/credui.spec
++++ b/dlls/credui/credui.spec
+@@ -18,4 +18,5 @@
+ @ stub DllGetClassObject
+ @ stdcall -private DllRegisterServer()
+ @ stdcall -private DllUnregisterServer()
++@ stdcall SspiIsPromptingNeeded(long)
+ @ stdcall SspiPromptForCredentialsW(wstr ptr long wstr ptr ptr ptr long)
+diff --git a/dlls/credui/credui_main.c b/dlls/credui/credui_main.c
+--- a/dlls/credui/credui_main.c
++++ b/dlls/credui/credui_main.c
+@@ -1107,3 +1107,23 @@ BOOL  WINAPI CredUnPackAuthenticationBufferW( DWORD flags, void *buf, DWORD size
+            domain, len_domain, password, len_password );
+     return ERROR_CALL_NOT_IMPLEMENTED;
+ }
++
++/******************************************************************************
++ * SspiIsPromptingNeeded [CREDUI.@]
++ *
++ * Whether other credentials can help after this error.
++ */
++BOOLEAN WINAPI SspiIsPromptingNeeded( ULONG error )
++{
++    TRACE( "%#lx\n", error );
++    switch (error)
++    {
++    case ERROR_ACCESS_DENIED:
++    case ERROR_LOGON_FAILURE:
++    case ERROR_NO_SUCH_LOGON_SESSION:
++    case SEC_E_LOGON_DENIED:
++    case SEC_E_NO_CREDENTIALS:
++        return TRUE;
++    }
++    return FALSE;
++}

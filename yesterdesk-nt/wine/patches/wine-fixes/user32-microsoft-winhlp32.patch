@@ -1,0 +1,170 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] user32: WinHelp with Microsoft's winhlp32.exe
+
+Wine before: WinHelp sent a message that only Wine's winhlp32 understands, and
+Microsoft's showed nothing.
+Change: start it with its documented options -P, -N, -K and -W, and move the popup
+to the control.
+Evidence: tests/context-help.c.
+Scope: all programs, when C:\windows\winhlp32.exe is Microsoft's..
+---
+diff --git a/dlls/user32/winhelp.c b/dlls/user32/winhelp.c
+--- a/dlls/user32/winhelp.c
++++ b/dlls/user32/winhelp.c
+@@ -50,8 +50,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(win);
+  *    This doesn't bring much, except not going to far away from real 
+  *    implementation.
+  *
+- * This means anyway that native winhelp.exe and winhlp32.exe cannot be 
+- * called/manipulated from WinHelp API.
++ * Microsoft's winhlp32.exe does not understand it: that one is called with the
++ * options of its documented command line, see run_native_help.
+  */
+ typedef struct
+ {
+@@ -174,6 +174,131 @@ static BOOL show_control_help( HWND hwnd, const char *file, UINT command, const
+     return WinHelpA( hwnd, file, HELP_CONTEXTPOPUP, topic );
+ }
+ 
++/* Whether C:\\windows\\winhlp32.exe is Microsoft's: Wine's says so after its DOS header. */
++static BOOL is_native_help( char path[MAX_PATH] )
++{
++    char header[0x50];
++    HANDLE file;
++    DWORD size = 0;
++
++    if (!GetWindowsDirectoryA( path, MAX_PATH - 13 )) return FALSE;
++    strcat( path, "\\winhlp32.exe" );
++    file = CreateFileA( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, 0 );
++    if (file == INVALID_HANDLE_VALUE) return FALSE;
++    ReadFile( file, header, sizeof(header), &size, NULL );
++    CloseHandle( file );
++    return size == sizeof(header) && memcmp( header + 0x40, "Wine ", 5 );
++}
++
++static HWND find_process_window( const char *class, DWORD pid )
++{
++    HWND hwnd = 0;
++    DWORD owner;
++
++    while ((hwnd = FindWindowExA( 0, hwnd, class, NULL )))
++        if (GetWindowThreadProcessId( hwnd, &owner ) && owner == pid) break;
++    return hwnd;
++}
++
++/* WinHelp with Microsoft's winhlp32.exe:
++ *   winhlp32 [-P] [-N context-number] [-K keyword] [-W window] file
++ * shortcut: HELP_COMMAND, HELP_MULTIKEY and HELP_SETWINPOS have no such option
++ * and do nothing, until the message that Windows sends is known. */
++static BOOL run_native_help( char *path, const char *file, UINT command, ULONG_PTR data )
++{
++    static DWORD help_pid;      /* the program that shows this process' help window */
++    static POINT popup_pos;
++    static BOOL popup_pos_set;
++    STARTUPINFOA startup = { sizeof(startup) };
++    PROCESS_INFORMATION info;
++    char options[300] = "", *cmdline;
++    const char *window;
++    BOOL popup = FALSE, ret;
++    HWND hwnd;
++    RECT rect;
++    int i;
++
++    switch (command)
++    {
++    case HELP_SETPOPUP_POS:
++        popup_pos.x = (short)LOWORD(data);
++        popup_pos.y = (short)HIWORD(data);
++        popup_pos_set = TRUE;
++        return TRUE;
++    case HELP_CONTEXTPOPUP:
++        popup = TRUE;
++        sprintf( options, " -P -N %lu", (DWORD)data );
++        break;
++    case HELP_CONTEXT:
++        sprintf( options, " -N %lu", (DWORD)data );
++        break;
++    case HELP_KEY:
++    case HELP_PARTIALKEY:
++        if (data && *(const char *)data) snprintf( options, sizeof(options), " -K \"%.255s\"", (const char *)data );
++        break;
++    case HELP_CONTENTS:
++    case HELP_FINDER:
++        break;
++    case HELP_HELPONHELP:
++        file = "winhlp32.hlp";
++        break;
++    case HELP_QUIT:
++        if (help_pid && (hwnd = find_process_window( "MS_WINDOC", help_pid ))) PostMessageA( hwnd, WM_CLOSE, 0, 0 );
++        help_pid = 0;
++        return TRUE;
++    case HELP_SETCONTENTS:
++    case HELP_FORCEFILE:
++        return TRUE;
++    default:
++        FIXME( "command %u for Microsoft's winhlp32.exe\n", command );
++        return TRUE;
++    }
++    if (!file) return FALSE;
++
++    window = strchr( file, '>' );
++    if (!(cmdline = malloc( strlen( path ) + strlen( options ) + strlen( file ) + 16 ))) return FALSE;
++    i = sprintf( cmdline, "%s%s", path, options );
++    if (window && window[1]) i += sprintf( cmdline + i, " -W %s", window + 1 );
++    sprintf( cmdline + i, " %.*s", window ? (int)(window - file) : (int)strlen( file ), file );
++    TRACE( "starting %s\n", debugstr_a(cmdline) );
++    ret = CreateProcessA( path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &info );
++    free( cmdline );
++    if (!ret) return FALSE;
++
++    AllowSetForegroundWindow( info.dwProcessId );
++    if (!popup)
++    {
++        /* one help window for a program, as in Windows */
++        if (help_pid && (hwnd = find_process_window( "MS_WINDOC", help_pid ))) PostMessageA( hwnd, WM_CLOSE, 0, 0 );
++        help_pid = info.dwProcessId;
++    }
++    else if (popup_pos_set)
++    {
++        /* it opens at the pointer: two thirds of it belong at the left of the place */
++        WaitForInputIdle( info.hProcess, 5000 );
++        for (i = 0; i < 50; i++)
++        {
++            if ((hwnd = find_process_window( "MS_WINNOTE", info.dwProcessId )) && IsWindowVisible( hwnd )) break;
++            if (WaitForSingleObject( info.hProcess, 20 ) != WAIT_TIMEOUT) break;
++        }
++        if (hwnd && GetWindowRect( hwnd, &rect ))
++        {
++            MONITORINFO monitor = { sizeof(monitor) };
++            int width = rect.right - rect.left, height = rect.bottom - rect.top;
++            int x = popup_pos.x - width * 2 / 3, y = popup_pos.y;
++
++            GetMonitorInfoW( MonitorFromPoint( popup_pos, MONITOR_DEFAULTTONEAREST ), &monitor );
++            x = max( min( x, monitor.rcWork.right - width ), monitor.rcWork.left );
++            y = max( min( y, monitor.rcWork.bottom - height ), monitor.rcWork.top );
++            NtUserSetWindowPos( hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
++        }
++    }
++    if (popup) popup_pos_set = FALSE;
++    CloseHandle( info.hThread );
++    CloseHandle( info.hProcess );
++    return TRUE;
++}
++
+ /**********************************************************************
+  *		WinHelpA (USER32.@)
+  */
+@@ -184,10 +309,13 @@ BOOL WINAPI WinHelpA( HWND hWnd, LPCSTR lpHelpFile, UINT wCommand, ULONG_PTR dwD
+     int                 size, dsize, nlen;
+     WINHELP*            lpwh;
+     LRESULT             ret;
++    char                path[MAX_PATH];
+ 
+     if (wCommand == HELP_WM_HELP || wCommand == HELP_CONTEXTMENU)
+         return show_control_help( hWnd, lpHelpFile, wCommand, (const DWORD *)dwData );
+ 
++    if (is_native_help( path )) return run_native_help( path, lpHelpFile, wCommand, dwData );
++
+     hDest = FindWindowA("MS_WINHELP", NULL);
+     if (!hDest) 
+     {

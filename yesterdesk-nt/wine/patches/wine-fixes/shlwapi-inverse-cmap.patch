@@ -1,0 +1,60 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] shlwapi: SHGetInverseCMAP
+
+Wine before: a stub with an invalid address.
+Windows behavior: a table of 32768 palette indexes, or its address if the size is
+that of a pointer.
+Evidence: tests/ie-calls.c.
+Scope: all programs.
+---
+diff --git a/dlls/shlwapi/ordinal.c b/dlls/shlwapi/ordinal.c
+--- a/dlls/shlwapi/ordinal.c
++++ b/dlls/shlwapi/ordinal.c
+@@ -3516,21 +3516,35 @@ HPALETTE WINAPI SHCreateShellPalette(HDC hdc)
+  *           E_OUTOFMEMORY, If there is no memory available
+  *
+  * NOTES
+- *  dwSize may only be CMAP_PTR_SIZE (4) or CMAP_SIZE (8192).
+- *  If dwSize = CMAP_PTR_SIZE, *lpCmap is set to the address of this DLL's
+- *  internal CMap.
+- *  If dwSize = CMAP_SIZE, lpCmap is filled with a copy of the data from
+- *  this DLL's internal CMap.
++ *  The table has one palette index for each colour of 5 bits for red, green and
++ *  blue (32768 bytes). If dwSize is the size of a pointer, lpCmap receives the
++ *  address of this DLL's own table, otherwise a copy of the table.
+  */
++static BYTE inverse_cmap[32 * 32 * 32];
++
++static BOOL WINAPI init_inverse_cmap( INIT_ONCE *once, void *param, void **context )
++{
++    HPALETTE palette = SHCreateShellPalette( NULL );
++    unsigned int i;
++
++    for (i = 0; palette && i < ARRAY_SIZE(inverse_cmap); i++)
++        inverse_cmap[i] = GetNearestPaletteIndex( palette, RGB( ((i >> 10) & 31) * 255 / 31,
++                                                                ((i >> 5) & 31) * 255 / 31, (i & 31) * 255 / 31 ));
++    DeleteObject( palette );
++    return TRUE;
++}
++
+ HRESULT WINAPI SHGetInverseCMAP(LPDWORD dest, DWORD dwSize)
+ {
+-    if (dwSize == 4) {
+-	FIXME(" - returning bogus address for SHGetInverseCMAP\n");
+-	*dest = (DWORD)0xabba1249;
+-	return 0;
+-    }
+-    FIXME("(%p, %#lx) stub\n", dest, dwSize);
+-    return 0;
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    TRACE("(%p, %#lx)\n", dest, dwSize);
++
++    if (!dest) return E_POINTER;
++    InitOnceExecuteOnce( &once, init_inverse_cmap, NULL, NULL );
++    if (dwSize == sizeof(BYTE *)) *(BYTE **)dest = inverse_cmap;
++    else memcpy( dest, inverse_cmap, min( dwSize, sizeof(inverse_cmap) ));
++    return S_OK;
+ }
+ 
+ /*************************************************************************

@@ -1,0 +1,26 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] uxtheme: a part with only a glyph has no background
+
+Wine before: the glyph was also stretched over the rectangle as a background.
+Windows behavior: the glyph at its own size.
+Evidence: the arrow beside Help in Internet Explorer 8 has the pixels of Windows 7 SP1.
+Scope: all programs.
+---
+diff --git a/dlls/uxtheme/draw.c b/dlls/uxtheme/draw.c
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -1396,6 +1396,14 @@ static HRESULT UXTHEME_DrawImageBackground(HTHEME hTheme, HDC hdc, int iPartId,
+     INT transparent;
+     COLORREF transparentcolor = 0;
+     BOOL hasAlpha, hasDefaultTransparentColour;
++    int glyph = GT_NONE;
++
++    /* Image glyphs without a sizing type have no background: their image is the glyph, which
++     * UXTHEME_DrawGlyph draws at its size (the drop-down arrow of Windows 7's Aero, toolbar part 7). */
++    if (FAILED(GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_SIZINGTYPE, &sizingtype)) &&
++        SUCCEEDED(GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_GLYPHTYPE, &glyph)) && glyph == GT_IMAGEGLYPH)
++        return S_OK;
++    sizingtype = ST_STRETCH;
+ 
+     /* A part that is sized to its rectangle draws nothing outside it. */
+     if (yesterdesk_nt_external_shell() && pRect->right > pRect->left && pRect->bottom > pRect->top)

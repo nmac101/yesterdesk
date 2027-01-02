@@ -1,0 +1,19 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] schedsvc: a list of no tasks
+
+Wine before: SchRpcEnumTasks failed without tasks.
+Evidence: schtasks.exe.
+Scope: all programs.
+---
+diff --git a/dlls/schedsvc/schedsvc.c b/dlls/schedsvc/schedsvc.c
+--- a/dlls/schedsvc/schedsvc.c
++++ b/dlls/schedsvc/schedsvc.c
+@@ -755,6 +755,8 @@ HRESULT __cdecl SchRpcEnumTasks(const WCHAR *path, DWORD flags, DWORD *start_ind
+     if (handle == INVALID_HANDLE_VALUE)
+     {
+         free(list);
++        /* the root folder is always there, without a task as well */
++        if (GetLastError() == ERROR_PATH_NOT_FOUND && (!path || !path[wcsspn(path, L"\\")])) return S_FALSE;
+         if (GetLastError() == ERROR_PATH_NOT_FOUND)
+             return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+         return HRESULT_FROM_WIN32(GetLastError());

@@ -1,0 +1,22 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] control: Wine's own commands stay with Wine's appwiz.cpl
+
+"appwiz.cpl install_gecko" and install_mono are internal to Wine's mshtml and
+mscoree. XP's appwiz.cpl does not know them.
+Evidence: +loaddll shows the builtin appwiz.cpl for both, 64-bit and 32-bit.
+Scope: sessions where control.exe starts Control Panel items in the shell's rundll32.exe..
+---
+diff --git a/programs/control/control.c b/programs/control/control.c
+--- a/programs/control/control.c
++++ b/programs/control/control.c
+@@ -76,7 +76,9 @@ static BOOL launch_in_shell(LPCWSTR what)
+ 
+ static void launch(LPCWSTR what)
+ {
+-  if (*what && launch_in_shell(what)) ExitProcess(0);
++  /* "appwiz.cpl install_gecko" and install_mono are for Wine's own appwiz.cpl:
++   * mshtml and mscoree run them */
++  if (*what && wcsncmp(what, L"appwiz.cpl install_", 19) && launch_in_shell(what)) ExitProcess(0);
+   Control_RunDLLW(GetDesktopWindow(), 0, what, SW_SHOW);
+   ExitProcess(0);
+ }

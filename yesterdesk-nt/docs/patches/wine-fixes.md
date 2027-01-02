@@ -1375,3 +1375,213 @@ Before: in WordPad, the text started 8 pixels to the right of the margin, and th
 Remaining difference: Windows lays the text out for the target device (`EM_SETTARGETDEVICE`), so the spaces between its letters differ a little.
 
 Evidence: `tests/richedit-rect.c` on Windows 7 SP1 and in the session.
+
+## `rpcrt4-uuid-without-adapter`
+
+Scope: every program (no opt-in)
+
+rpcrt4: `UuidCreateSequential` returns `RPC_S_OK` also on a computer without a network adapter.
+
+Before: it returned `RPC_S_UUID_LOCAL_ONLY`. Explorer of Windows 7 then left out the picture of the details pane and of the preview pane.
+
+Windows: without an adapter, the node of the UUID is random and has the multicast bit.
+
+Evidence: `UuidCreateSequential` on Windows 7 SP1 without an adapter, and `tests/uuid-sequential.c`.
+
+## `dinput-joy-config-access`
+
+Scope: every program (no opt-in)
+
+dinput: `SetCooperativeLevel`, `Acquire` and `Unacquire` of `IDirectInputJoyConfig8` work.
+
+Before: they failed, and Microsoft's Game Controllers (`joy.cpl`) closed at once.
+
+Not done: the other methods of the interface that Wine has as stubs.
+
+Evidence: `joy.cpl` of Windows XP and of Windows 7 opens.
+
+## `msi-own-helper-program`
+
+Scope: every program (no opt-in)
+
+msi: custom actions in a DLL and the `MSIServer` service run in `winemsiexec.exe`, which is built from the source of Wine's `msiexec.exe`.
+
+Before: they ran in `msiexec.exe`, with a protocol of Wine (`-Embedding`). With Microsoft's `msiexec.exe` in place, such an installation waited for ever.
+
+Evidence: a package with such an action, installed with the `msiexec.exe` of Windows XP and of Windows 7.
+
+## `ntdll-windows-7-is-no-server`
+
+Scope: every program (no opt-in)
+
+ntdll: a program whose Windows version is set to `win7` gets the product type `VER_NT_WORKSTATION`.
+
+Before: `VER_NT_SERVER`, because `win7` and `win2008r2` were exchanged. System Information said "Windows Server 2008 R2".
+
+Evidence: "OS Name" in Microsoft's System Information.
+
+## `drivers-names-of-windows`
+
+Scope: every program (no opt-in)
+
+hidclass.sys and others: Device Manager shows these devices with names of Windows, for example "HID-compliant device" and "USB Root Hub".
+
+Before: "Wine HID device", "Wine USB bus driver" and similar names.
+
+## `riched20-target-device`
+
+Scope: every program (no opt-in); tabs, `YESTERDESK_NT_SHELL=win7`
+
+riched20: measures text and breaks lines as Windows does.
+
+- Font sizes, indents, tabs, spacing and the line width are rounded to the nearest pixel.
+- `EM_SETTARGETDEVICE` uses its device: one of another resolution than the screen's breaks the lines by its own text widths. The text keeps the screen's widths.
+- The space after a word hangs past the margin.
+- Text after a bullet lines up with the lines below.
+- A new zoom no longer keeps the old letter widths.
+
+Before: Calibri 11 in WordPad was 14 pixels high instead of 15, so "Hello World 123" was 90 pixels wide instead of 98. Words that just fitted went to the next line.
+
+Windows: measured with `msftedit.dll` of Windows 7 SP1 at 96 DPI, without a target, with the screen, and with a 600 DPI printer.
+
+Evidence: `tests/richedit-target.c` passes on Windows 7 and here (134 checks).
+
+## `rpcrt4-endpoints-with-objects`
+
+Scope: every program (no opt-in)
+
+rpcrt4, rpcss: `RpcEpResolveBinding` finds an endpoint that was registered with object UUIDs.
+
+Before: `RpcEpRegister` stored the pointers of the UUID vector and not the UUIDs, and the object of the binding was not sent.
+
+Windows: an endpoint without an object answers for every object.
+
+Evidence: `LogonUI.exe` of Windows 7, which registers its interface with such a UUID.
+
+## `kernelbase-access-masks-and-messages`
+
+Scope: every program (no opt-in)
+
+kernelbase, kernel32: `QuerySecurityAccessMask`, `SetSecurityAccessMask` and `PrivCopyFileExW` exist. `FormatMessage` refuses a buffer of more than 64K.
+
+Before: Microsoft's `cacls.exe` ended at the missing functions.
+
+## `sechost-control-service-ex`
+
+Scope: every program (no opt-in)
+
+sechost: `ControlServiceExW` exists. Microsoft's `sc.exe` of Windows 7 uses it.
+
+## `setupapi-published-infs`
+
+Scope: every program (no opt-in)
+
+setupapi: `SetupEnumPublishedInfW` lists the published INF files. `pnputil -e` uses it.
+
+## `advapi32-timed-shutdown`
+
+Scope: every program (no opt-in)
+
+advapi32, wineboot: `InitiateSystemShutdown(Ex)` and `InitiateShutdown` count down, and `AbortSystemShutdown` stops them.
+
+Before: stubs.
+
+Not done: shutting down another computer, and showing the message.
+
+## `wbemprox-processes-and-names`
+
+Scope: every program (no opt-in)
+
+wbemprox: `Win32_Process` has `CSName`, its times, `SessionId`, `WorkingSetSize` and `Terminate`, which `tasklist` and `taskkill` use. The system, the disks, the sound device and the BIOS have the names of Windows or of the hardware.
+
+Before: System Information showed "The Wine Project" and similar names.
+
+## `winsta-session-name`
+
+Scope: every program (no opt-in)
+
+winsta: `WinStationNameFromLogonIdW` exists. `tasklist` uses it.
+
+## `cabinet-no-limit`
+
+Scope: every program (no opt-in)
+
+cabinet: 0 for the largest size of a cabinet or folder means no limit, as in Windows.
+
+Before: `makecab` failed.
+
+## `schedsvc-empty-list`
+
+Scope: every program (no opt-in)
+
+schedsvc: `SchRpcEnumTasks` gives an empty list if there are no tasks.
+
+Before: it failed, and so did `schtasks`.
+
+## `credui-prompting-needed`
+
+Scope: every program (no opt-in)
+
+credui: `SspiIsPromptingNeeded` exists. `schtasks` of Windows 7 uses it.
+
+## `user32-oem-in-place`
+
+Scope: every program (no opt-in)
+
+user32: `CharToOemBuffW` works if the source is also the destination.
+
+Before: it failed, and some console programs printed nothing.
+
+## `server-names-of-redirected-files`
+
+Scope: every program (no opt-in)
+
+server: a file that a Linux shell opened for a program (`wine prog.exe > file`) has the name `\??\unix\PATH`.
+
+Before: it had no name, and Microsoft's console programs wrote nothing to it.
+
+Limit: the bytes of the path are not decoded as UTF-8.
+
+## `user32-extract-icon-none`
+
+Scope: every program (no opt-in)
+
+user32: `PrivateExtractIconExW` clears the caller's icon handles first, so a file without icons gives no handles.
+
+Before: the handles were uninitialised memory. XP's Add or Remove Programs drew a huge empty row for such a program.
+
+Evidence: `tests/expand-paths.c`, and the program list in the XP session.
+
+## `user32-microsoft-winhlp32`
+
+Scope: all programs, when `C:\windows\winhlp32.exe` is Microsoft's.
+
+user32: `WinHelp` starts Microsoft's `winhlp32.exe` with its documented options (`-P`, `-N`, `-K`, `-W`) and moves the popup to the control.
+
+Before: it sent a message that only Wine's winhlp32 understands, so Microsoft's showed nothing.
+
+Windows: sends a message of its own, which is not documented.
+
+Limit: `HELP_COMMAND`, `HELP_MULTIKEY` and `HELP_SETWINPOS` do nothing, because the command line has no option for them.
+
+Evidence: `tests/context-help.c`.
+
+## `shlwapi-inverse-cmap`
+
+Scope: every program (no opt-in)
+
+shlwapi: `SHGetInverseCMAP` gives the table of 32768 palette indexes, or its address if the size is that of a pointer.
+
+Before: it was a stub that gave an invalid address.
+
+Evidence: `tests/ie-calls.c`.
+
+## `uxtheme-glyph-only-parts`
+
+Scope: every program (no opt-in)
+
+uxtheme: a part with an image glyph and no sizing type draws only the glyph, at its own size.
+
+Before: the glyph was also stretched over the rectangle as a background, so the arrows in the toolbar of Internet Explorer 8 were distorted.
+
+Evidence: the arrow beside the Help button has the same pixels as in Windows 7 SP1.

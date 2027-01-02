@@ -1,0 +1,706 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] netapi32: the functions that net.exe uses
+
+Windows behavior: NetService* list and control services, NetUserModalsGet has the
+levels 1 and 3, NetWkstaGetInfo 502, NetServerGetInfo 102; the levels 502 and 503
+are refused to a user who is not elevated.
+Wine before: missing, and an empty server name was refused. "net start", "net
+user", "net accounts" and "net config" failed.
+Evidence: net.exe of Windows XP and 7; "net config server" on Windows 7 SP1.
+Scope: all programs.
+---
+diff --git a/dlls/netapi32/Makefile.in b/dlls/netapi32/Makefile.in
+--- a/dlls/netapi32/Makefile.in
++++ b/dlls/netapi32/Makefile.in
+@@ -10,4 +10,5 @@ SOURCES = \
+ 	nbt.c \
+ 	netapi32.c \
+ 	netbios.c \
++	service.c \
+ 	unixlib.c
+diff --git a/dlls/netapi32/netapi32.c b/dlls/netapi32/netapi32.c
+--- a/dlls/netapi32/netapi32.c
++++ b/dlls/netapi32/netapi32.c
+@@ -387,42 +387,59 @@ NET_API_STATUS WINAPI NetServerGetInfo(LMSTR servername, DWORD level, LPBYTE* bu
+     {
+         case 100:
+         case 101:
++        case 102:
+         {
+             DWORD computerNameLen, size;
+             WCHAR computerName[MAX_COMPUTERNAME_LENGTH + 1];
+-            WCHAR *comment = level == 101 ? server_comment() : NULL;
++            WCHAR *comment = level != 100 ? server_comment() : NULL;
+ 
+             computerNameLen = MAX_COMPUTERNAME_LENGTH + 1;
+             GetComputerNameW(computerName, &computerNameLen);
+             computerNameLen++; /* include NULL terminator */
+ 
+             /* Plus the comment, the description (yesterdesk-nt), or 1 for an empty one */
+-            size = sizeof(SERVER_INFO_101) + (computerNameLen + 1 + (comment ? lstrlenW(comment) : 0)) * sizeof(WCHAR);
++            size = sizeof(SERVER_INFO_102) + (computerNameLen + 1 + (comment ? lstrlenW(comment) : 0)) * sizeof(WCHAR);
+             ret = NetApiBufferAllocate(size, (LPVOID *)bufptr);
+             if (ret == NERR_Success)
+             {
+-                /* INFO_100 structure is a subset of INFO_101 */
+-                PSERVER_INFO_101 info = (PSERVER_INFO_101)*bufptr;
++                /* INFO_100 and INFO_101 structures are subsets of INFO_102 */
++                PSERVER_INFO_102 info = (PSERVER_INFO_102)*bufptr;
+                 OSVERSIONINFOW verInfo;
+ 
+-                info->sv101_platform_id = PLATFORM_ID_NT;
+-                info->sv101_name = (LMSTR)(*bufptr + sizeof(SERVER_INFO_101));
+-                memcpy(info->sv101_name, computerName,
++                info->sv102_platform_id = PLATFORM_ID_NT;
++                info->sv102_name = (LMSTR)(*bufptr + sizeof(SERVER_INFO_102));
++                memcpy(info->sv102_name, computerName,
+                        computerNameLen * sizeof(WCHAR));
+                 verInfo.dwOSVersionInfoSize = sizeof(verInfo);
+                 GetVersionExW(&verInfo);
+-                info->sv101_version_major = verInfo.dwMajorVersion;
+-                info->sv101_version_minor = verInfo.dwMinorVersion;
++                info->sv102_version_major = verInfo.dwMajorVersion;
++                info->sv102_version_minor = verInfo.dwMinorVersion;
+                  /* Use generic type as no wine equivalent of DC / Server */
+-                info->sv101_type = SV_TYPE_NT;
+-                info->sv101_comment = (LMSTR)(*bufptr + sizeof(SERVER_INFO_101)
++                info->sv102_type = SV_TYPE_NT;
++                info->sv102_comment = (LMSTR)(*bufptr + sizeof(SERVER_INFO_102)
+                                               + computerNameLen * sizeof(WCHAR));
+-                lstrcpyW(info->sv101_comment, comment ? comment : L"");
++                lstrcpyW(info->sv102_comment, comment ? comment : L"");
++                /* the documented defaults of a workstation: 10 users until Windows 7 (20),
++                 * who are disconnected after 15 minutes */
++                info->sv102_users = verInfo.dwMajorVersion > 6 ||
++                    (verInfo.dwMajorVersion == 6 && verInfo.dwMinorVersion >= 1) ? 20 : 10;
++                info->sv102_disc = 15;
++                info->sv102_hidden = FALSE;
++                info->sv102_announce = 240;
++                info->sv102_anndelta = 3000;
++                info->sv102_licenses = 0;
++                info->sv102_userpath = NULL;
+             }
+             free(comment);
+             break;
+         }
+ 
++        /* the settings of the server service, which Windows gives administrators only */
++        case 502:
++        case 503:
++            ret = ERROR_ACCESS_DENIED;
++            break;
++
+         default:
+             FIXME("level %ld unimplemented\n", level);
+             ret = ERROR_INVALID_LEVEL;
+@@ -1156,12 +1173,99 @@ NET_API_STATUS WINAPI NetpGetComputerName(LPWSTR *Buffer)
+     }
+ }
+ 
+-NET_API_STATUS WINAPI I_NetNameCompare(LPVOID p1, LPWSTR wkgrp, LPWSTR comp,
+- LPVOID p4, LPVOID p5)
++NET_API_STATUS WINAPI NetpwNameValidate(LPCWSTR name, DWORD type, DWORD flags);
++
++/************************************************************
++ *                I_NetNameCompare  (NETAPI32.@)
++ *
++ * NetprNameCompare of [MS-SRVS]: 0 for the same name, passwords with their case.
++ */
++LONG WINAPI I_NetNameCompare(LPCWSTR server, LPCWSTR name1, LPCWSTR name2, DWORD type, DWORD flags)
+ {
+-    FIXME("(%p %s %s %p %p): stub\n", p1, debugstr_w(wkgrp), debugstr_w(comp),
+-     p4, p5);
+-    return ERROR_INVALID_PARAMETER;
++    TRACE("(%s %s %s %lu %#lx)\n", debugstr_w(server), debugstr_w(name1), debugstr_w(name2), type, flags);
++    if (!name1 || !name2) return 1;
++    return type == 2 || type == 12 ? wcscmp(name1, name2) : wcsicmp(name1, name2);
++}
++
++/************************************************************
++ *                I_NetNameCanonicalize  (NETAPI32.@)
++ *
++ * NetprNameCanonicalize of [MS-SRVS].
++ */
++NET_API_STATUS WINAPI I_NetNameCanonicalize(LPCWSTR server, LPCWSTR name, LPWSTR buffer, DWORD size,
++                                            DWORD type, DWORD flags)
++{
++    NET_API_STATUS ret;
++
++    TRACE("(%s %s %p %lu %lu %#lx)\n", debugstr_w(server), debugstr_w(name), buffer, size, type, flags);
++    if (!buffer) return ERROR_INVALID_PARAMETER;
++    if ((ret = NetpwNameValidate(name, type, flags))) return ret;
++    if (size < (wcslen(name) + 1) * sizeof(WCHAR)) return NERR_BufTooSmall;
++    wcscpy(buffer, name);
++    /* computers, domains, shares and workgroups are in upper case */
++    if (type == 4 || type == 6 || type == 7 || type == 9 || type == 13) wcsupr(buffer);
++    return NERR_Success;
++}
++
++/* The path types of [MS-SRVS] 2.2.2.9 */
++#define ITYPE_UNC           0x1000
++#define ITYPE_UNC_COMPNAME  0x1030
++#define ITYPE_PATH_RELND    0x2000
++#define ITYPE_PATH_ABSND    0x2002
++#define ITYPE_PATH_RELD     0x2004
++#define ITYPE_PATH_ABSD     0x2006
++#define ITYPE_DEVICE_DISK   0x4000
++#define ITYPE_DEVICE_LPT    0x4010
++#define ITYPE_DEVICE_COM    0x4020
++#define ITYPE_DEVICE_CON    0x4040
++#define ITYPE_DEVICE_NUL    0x4050
++
++/************************************************************
++ *                I_NetPathType  (NETAPI32.@)
++ *
++ * NetprPathType of [MS-SRVS], without wildcards and system paths.
++ */
++NET_API_STATUS WINAPI I_NetPathType(LPCWSTR server, LPCWSTR path, DWORD *type, DWORD flags)
++{
++    const WCHAR *p;
++
++    TRACE("(%s %s %p %#lx)\n", debugstr_w(server), debugstr_w(path), type, flags);
++    if (!type || flags & ~1) return ERROR_INVALID_PARAMETER;
++    *type = 0;
++    if (!path || !path[0] || wcslen(path) >= MAX_PATH) return ERROR_INVALID_NAME;
++    if (wcscspn(path, L"\"*<>?|") != wcslen(path)) return ERROR_INVALID_NAME;
++    if (path[0] == '\\' && path[1] == '\\')
++    {
++        size_t len = wcscspn(path + 2, L"\\/");
++
++        if (!len || (path[2 + len] && !path[3 + len])) return ERROR_INVALID_NAME;
++        *type = path[2 + len] ? ITYPE_UNC : ITYPE_UNC_COMPNAME;
++        return NERR_Success;
++    }
++    if (iswalpha(path[0]) && path[1] == ':')
++    {
++        if (!path[2]) *type = ITYPE_DEVICE_DISK;
++        else *type = path[2] == '\\' || path[2] == '/' ? ITYPE_PATH_ABSD : ITYPE_PATH_RELD;
++        p = path + 2;
++    }
++    else
++    {
++        if (!wcsnicmp(path, L"LPT", 3)) *type = ITYPE_DEVICE_LPT;
++        else if (!wcsnicmp(path, L"COM", 3)) *type = ITYPE_DEVICE_COM;
++        if (*type && path[3] >= '1' && path[3] <= '9' && (!path[4] || (path[4] == ':' && !path[5]))) return NERR_Success;
++        *type = !wcsicmp(path, L"PRN") || !wcsicmp(path, L"PRN:") ? ITYPE_DEVICE_LPT
++              : !wcsicmp(path, L"AUX") || !wcsicmp(path, L"AUX:") ? ITYPE_DEVICE_COM
++              : !wcsicmp(path, L"CON") || !wcsicmp(path, L"CON:") ? ITYPE_DEVICE_CON
++              : !wcsicmp(path, L"NUL") || !wcsicmp(path, L"NUL:") ? ITYPE_DEVICE_NUL
++              : path[0] == '\\' || path[0] == '/' ? ITYPE_PATH_ABSND : ITYPE_PATH_RELND;
++        p = path;
++    }
++    if (wcschr(p, ':') && !(*type & 0x4000))
++    {
++        *type = 0;
++        return ERROR_INVALID_NAME;
++    }
++    return NERR_Success;
+ }
+ 
+ /* yesterdesk-nt: the characters that NetBIOS names may not have, as Windows XP
+@@ -1223,8 +1327,7 @@ NET_API_STATUS WINAPI I_NetNameValidate(LPVOID p1, LPWSTR wkgrp, LPVOID p3,
+         return name && valid_netbios_name(name, PtrToUlong(p3) == NAMETYPE_DOMAIN ? 0 : 2, LENGTH_OEM)
+                ? NERR_Success : ERROR_INVALID_NAME;
+     }
+-    FIXME("(%p %s %p %p): stub\n", p1, debugstr_w(wkgrp), p3, p4);
+-    return ERROR_INVALID_PARAMETER;
++    return NetpwNameValidate(name, PtrToUlong(p3), PtrToUlong(p4));
+ }
+ 
+ NET_API_STATUS WINAPI NetWkstaGetInfo( LMSTR servername, DWORD level,
+@@ -1317,6 +1420,20 @@ NET_API_STATUS WINAPI NetWkstaGetInfo( LMSTR servername, DWORD level,
+             break;
+         }
+ 
++        case 502:
++        {
++            /* the redirector's defaults, which nothing here can change */
++            static const WKSTA_INFO_502 defaults =
++            {
++                0, 250, 16, 600, 50, 60, 512, 17, 6144, 10, 500, 10, 500, 40, 45, 0xffffffff, 3, 20, 5, 60,
++                FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE, FALSE
++            };
++
++            if (!(ret = NetApiBufferAllocate( sizeof(defaults), (void **)bufptr )))
++                memcpy( *bufptr, &defaults, sizeof(defaults) );
++            break;
++        }
++
+         default:
+             FIXME("level %ld unimplemented\n", level);
+             ret = ERROR_INVALID_LEVEL;
+@@ -1556,11 +1673,9 @@ static struct list user_list = LIST_INIT( user_list );
+  */
+ static NET_API_STATUS NETAPI_ValidateServername(LPCWSTR ServerName)
+ {
+-    if (ServerName)
++    if (ServerName && ServerName[0])
+     {
+-        if (ServerName[0] == 0)
+-            return ERROR_BAD_NETPATH;
+-        else if (
++        if (
+             ((ServerName[0] == '\\') &&
+              (ServerName[1] != '\\'))
+             ||
+@@ -2510,10 +2625,17 @@ NET_API_STATUS WINAPI NetUserModalsGet(
+             return NERR_Success;
+         }
+         case 1:
+-            /* return logon server and domain controller info */
+-            FIXME("level 1 not implemented!\n");
+-            *pbuffer = NULL;
+-            return NERR_InternalError;
++        {
++            /* a computer outside a domain keeps its accounts itself: no controller */
++            USER_MODALS_INFO_1 *umi;
++            NET_API_STATUS status = NetApiBufferAllocate(sizeof(*umi) + sizeof(WCHAR), (void **)&umi);
++            if (status != NERR_Success) return status;
++            umi->usrmod1_role = 3; /* UAS_ROLE_PRIMARY */
++            umi->usrmod1_primary = (WCHAR *)(umi + 1);
++            umi->usrmod1_primary[0] = 0;
++            *pbuffer = (BYTE *)umi;
++            return NERR_Success;
++        }
+         case 2:
+         {
+             /* return domain name and identifier */
+@@ -2581,10 +2703,16 @@ NET_API_STATUS WINAPI NetUserModalsGet(
+             break;
+         }
+         case 3:
+-            /* return lockout information */
+-            FIXME("level 3 not implemented!\n");
+-            *pbuffer = NULL;
+-            return NERR_InternalError;
++        {
++            /* the lockout policy: Windows' defaults, never locked out */
++            USER_MODALS_INFO_3 *umi;
++            NET_API_STATUS status = NetApiBufferAllocate(sizeof(*umi), (void **)&umi);
++            if (status != NERR_Success) return status;
++            umi->usrmod3_lockout_duration = umi->usrmod3_lockout_observation_window = 30 * 60;
++            umi->usrmod3_lockout_threshold = 0;
++            *pbuffer = (BYTE *)umi;
++            return NERR_Success;
++        }
+         default:
+             TRACE("Invalid level %ld is specified\n", level);
+             *pbuffer = NULL;
+@@ -2785,6 +2913,11 @@ DWORD WINAPI DsGetDcNameW(LPCWSTR computer, LPCWSTR domain, GUID *domain_guid,
+             return LsaNtStatusToWinError(status);
+ 
+         domain = dns_domain_info->DnsDomainName.Buffer;
++        if (!domain || !domain[0])  /* in a workgroup */
++        {
++            LsaFreeMemory(dns_domain_info);
++            return ERROR_NO_SUCH_DOMAIN;
++        }
+     }
+ 
+     status = get_dc_info(domain, dc, ip);
+diff --git a/dlls/netapi32/netapi32.spec b/dlls/netapi32/netapi32.spec
+--- a/dlls/netapi32/netapi32.spec
++++ b/dlls/netapi32/netapi32.spec
+@@ -53,12 +53,12 @@
+ @ stub I_NetLogonSamLogon
+ @ stub I_NetLogonUasLogoff
+ @ stub I_NetLogonUasLogon
+-@ stub I_NetNameCanonicalize
+-@ stdcall I_NetNameCompare(ptr wstr wstr ptr ptr)
++@ stdcall I_NetNameCanonicalize(wstr wstr ptr long long long)
++@ stdcall I_NetNameCompare(wstr wstr wstr long long)
+ @ stdcall I_NetNameValidate(ptr wstr ptr ptr)
+ @ stub I_NetPathCanonicalize
+ @ stub I_NetPathCompare
+-@ stub I_NetPathType
++@ stdcall I_NetPathType(wstr wstr ptr long)
+ @ stub I_NetServerAuthenticate2
+ @ stub I_NetServerAuthenticate
+ @ stub I_NetServerPasswordSet
+@@ -189,10 +189,10 @@
+ @ stub NetServerTransportAddEx
+ @ stub NetServerTransportDel
+ @ stub NetServerTransportEnum
+-@ stub NetServiceControl
+-@ stub NetServiceEnum
+-@ stub NetServiceGetInfo
+-@ stub NetServiceInstall
++@ stdcall NetServiceControl(wstr wstr long long ptr)
++@ stdcall NetServiceEnum(wstr long ptr long ptr ptr ptr)
++@ stdcall NetServiceGetInfo(wstr wstr long ptr)
++@ stdcall NetServiceInstall(wstr wstr long ptr ptr)
+ @ stub NetSessionDel
+ @ stdcall NetSessionEnum(wstr wstr wstr long ptr long ptr ptr ptr)
+ @ stub NetSessionGetInfo
+diff --git b/dlls/netapi32/service.c b/dlls/netapi32/service.c
+new file mode 100644
+--- /dev/null
++++ b/dlls/netapi32/service.c
+@@ -0,0 +1,278 @@
++/*
++ * Services through the LAN Manager functions, which net.exe uses
++ *
++ * Copyright 2027 Yesterdesk contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++#include <stdlib.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "winsvc.h"
++#include "lm.h"
++#include "lmapibuf.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(netapi32);
++
++/* lmsvc.h: each level begins as the one before it */
++typedef struct
++{
++    WCHAR *name;
++    DWORD  status;
++    DWORD  code;
++    DWORD  pid;
++    WCHAR *text;
++    DWORD  specific_error;
++    WCHAR *display_name;
++} SERVICE_INFO_2;
++
++#define SERVICE_INSTALL_PENDING    1
++#define SERVICE_UNINSTALL_PENDING  2
++#define SERVICE_INSTALLED          3
++#define LM20_CONTINUE_PENDING      4
++#define LM20_PAUSE_PENDING         8
++#define LM20_PAUSED                0xc
++#define SERVICE_UNINSTALLABLE      0x10
++#define SERVICE_PAUSABLE           0x20
++
++#define SERVICE_CTRL_INTERROGATE   0
++#define SERVICE_CTRL_PAUSE         1
++#define SERVICE_CTRL_CONTINUE      2
++#define SERVICE_CTRL_UNINSTALL     3
++
++static const SIZE_T level_size[] =
++{
++    sizeof(WCHAR *), offsetof( SERVICE_INFO_2, text ), sizeof(SERVICE_INFO_2)
++};
++
++static DWORD lm_status( const SERVICE_STATUS_PROCESS *status )
++{
++    DWORD ret;
++
++    switch (status->dwCurrentState)
++    {
++    case SERVICE_START_PENDING:    ret = SERVICE_INSTALL_PENDING; break;
++    case SERVICE_STOP_PENDING:     ret = SERVICE_UNINSTALL_PENDING; break;
++    case SERVICE_RUNNING:          ret = SERVICE_INSTALLED; break;
++    case SERVICE_CONTINUE_PENDING: ret = SERVICE_INSTALLED | LM20_CONTINUE_PENDING; break;
++    case SERVICE_PAUSE_PENDING:    ret = SERVICE_INSTALLED | LM20_PAUSE_PENDING; break;
++    case SERVICE_PAUSED:           ret = SERVICE_INSTALLED | LM20_PAUSED; break;
++    default:                       return 0;
++    }
++    if (status->dwControlsAccepted & SERVICE_ACCEPT_STOP) ret |= SERVICE_UNINSTALLABLE;
++    if (status->dwControlsAccepted & SERVICE_ACCEPT_PAUSE_CONTINUE) ret |= SERVICE_PAUSABLE;
++    return ret;
++}
++
++/* ENTRIES with a state of COUNT as an array of LEVEL in a buffer of NetApiBufferAllocate */
++static NET_API_STATUS make_info( const ENUM_SERVICE_STATUS_PROCESSW *entries, DWORD count, DWORD level, BYTE **ret )
++{
++    NET_API_STATUS err;
++    SIZE_T size = max( 1, count * level_size[level] );
++    WCHAR *str;
++    DWORD i;
++
++    for (i = 0; i < count; i++)
++        size += (wcslen( entries[i].lpServiceName ) + wcslen( entries[i].lpDisplayName ) + 3) * sizeof(WCHAR);
++    if ((err = NetApiBufferAllocate( size, (void **)ret ))) return err;
++    memset( *ret, 0, size );
++    str = (WCHAR *)(*ret + count * level_size[level]);
++    for (i = 0; i < count; i++)
++    {
++        const SERVICE_STATUS_PROCESS *status = &entries[i].ServiceStatusProcess;
++        SERVICE_INFO_2 *info = (SERVICE_INFO_2 *)(*ret + i * level_size[level]);
++
++        info->name = wcscpy( str, entries[i].lpServiceName );
++        str += wcslen( str ) + 1;
++        if (!level) continue;
++        info->status = lm_status( status );
++        info->code = status->dwCurrentState == SERVICE_START_PENDING || status->dwCurrentState == SERVICE_STOP_PENDING
++                     ? status->dwCheckPoint : status->dwWin32ExitCode;
++        info->pid = status->dwProcessId;
++        if (level < 2) continue;
++        info->text = str++;  /* empty */
++        info->specific_error = status->dwServiceSpecificExitCode;
++        info->display_name = wcscpy( str, entries[i].lpDisplayName );
++        str += wcslen( str ) + 1;
++    }
++    return NERR_Success;
++}
++
++/* LAN Manager's names of two services */
++static const WCHAR *service_name( const WCHAR *name )
++{
++    if (!wcsicmp( name, L"workstation" )) return L"LanmanWorkstation";
++    if (!wcsicmp( name, L"server" )) return L"LanmanServer";
++    return name;
++}
++
++static NET_API_STATUS open_service( const WCHAR *server, const WCHAR *name, DWORD access, SC_HANDLE *service )
++{
++    SC_HANDLE manager = OpenSCManagerW( server && server[0] ? server : NULL, NULL, SC_MANAGER_CONNECT );
++    DWORD err = ERROR_SUCCESS;
++
++    if (!manager) return GetLastError();
++    if (!(*service = OpenServiceW( manager, service_name( name ), access ))) err = GetLastError();
++    CloseServiceHandle( manager );
++    return err == ERROR_SERVICE_DOES_NOT_EXIST ? NERR_ServiceNotInstalled : err;
++}
++
++static NET_API_STATUS service_info( SC_HANDLE service, const WCHAR *name, DWORD level, BYTE **ret )
++{
++    ENUM_SERVICE_STATUS_PROCESSW entry;
++    QUERY_SERVICE_CONFIGW *config = NULL;
++    NET_API_STATUS err;
++    DWORD size;
++
++    if (!QueryServiceStatusEx( service, SC_STATUS_PROCESS_INFO, (BYTE *)&entry.ServiceStatusProcess,
++                               sizeof(entry.ServiceStatusProcess), &size )) return GetLastError();
++    entry.lpServiceName = entry.lpDisplayName = (WCHAR *)name;
++    if (level == 2)
++    {
++        QueryServiceConfigW( service, NULL, 0, &size );
++        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) return GetLastError();
++        if (!(config = malloc( size ))) return ERROR_NOT_ENOUGH_MEMORY;
++        if (!QueryServiceConfigW( service, config, size, &size ))
++        {
++            err = GetLastError();
++            free( config );
++            return err;
++        }
++        entry.lpDisplayName = config->lpDisplayName;
++    }
++    err = make_info( &entry, 1, level, ret );
++    free( config );
++    return err;
++}
++
++/************************************************************
++ *                NetServiceEnum  (NETAPI32.@)
++ *
++ * The started services, all in one answer.
++ */
++NET_API_STATUS WINAPI NetServiceEnum( const WCHAR *server, DWORD level, BYTE **buffer, DWORD prefmaxlen,
++                                      DWORD *read, DWORD *total, DWORD *resume )
++{
++    ENUM_SERVICE_STATUS_PROCESSW *entries = NULL, *new_entries;
++    DWORD size = 16384, needed, count, pos = 0;
++    NET_API_STATUS err;
++    SC_HANDLE manager;
++
++    TRACE( "%s %lu %p %#lx %p %p %p\n", debugstr_w(server), level, buffer, prefmaxlen, read, total, resume );
++
++    if (level > 2) return ERROR_INVALID_LEVEL;
++    if (!buffer || !read || !total) return ERROR_INVALID_PARAMETER;
++    *buffer = NULL;
++    *read = *total = 0;
++    if (!(manager = OpenSCManagerW( server && server[0] ? server : NULL, NULL,
++                                    SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE ))) return GetLastError();
++    for (;;)
++    {
++        if (!(new_entries = realloc( entries, size )))
++        {
++            err = ERROR_NOT_ENOUGH_MEMORY;
++            break;
++        }
++        entries = new_entries;
++        pos = 0;
++        if (EnumServicesStatusExW( manager, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, (BYTE *)entries,
++                                   size, &needed, &count, &pos, NULL )) err = NERR_Success;
++        else err = GetLastError();
++        if (err != ERROR_MORE_DATA) break;
++        size += needed;
++    }
++    CloseServiceHandle( manager );
++    if (!err && !(err = make_info( entries, count, level, buffer )))
++    {
++        *read = *total = count;
++        if (resume) *resume = 0;
++    }
++    free( entries );
++    return err;
++}
++
++/************************************************************
++ *                NetServiceGetInfo  (NETAPI32.@)
++ */
++NET_API_STATUS WINAPI NetServiceGetInfo( const WCHAR *server, const WCHAR *name, DWORD level, BYTE **buffer )
++{
++    NET_API_STATUS err;
++    SC_HANDLE service;
++
++    TRACE( "%s %s %lu %p\n", debugstr_w(server), debugstr_w(name), level, buffer );
++
++    if (level > 2) return ERROR_INVALID_LEVEL;
++    if (!name || !buffer) return ERROR_INVALID_PARAMETER;
++    if ((err = open_service( server, name, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG, &service ))) return err;
++    err = service_info( service, name, level, buffer );
++    CloseServiceHandle( service );
++    return err;
++}
++
++/************************************************************
++ *                NetServiceControl  (NETAPI32.@)
++ */
++NET_API_STATUS WINAPI NetServiceControl( const WCHAR *server, const WCHAR *name, DWORD opcode, DWORD arg, BYTE **buffer )
++{
++    static const struct { DWORD control, access; } controls[] =
++    {
++        { 0, 0 },
++        { SERVICE_CONTROL_PAUSE, SERVICE_PAUSE_CONTINUE },
++        { SERVICE_CONTROL_CONTINUE, SERVICE_PAUSE_CONTINUE },
++        { SERVICE_CONTROL_STOP, SERVICE_STOP },
++    };
++    NET_API_STATUS err;
++    SERVICE_STATUS status;
++    SC_HANDLE service;
++
++    TRACE( "%s %s %lu %lu %p\n", debugstr_w(server), debugstr_w(name), opcode, arg, buffer );
++
++    if (!name || !buffer) return ERROR_INVALID_PARAMETER;
++    *buffer = NULL;
++    if (opcode > SERVICE_CTRL_UNINSTALL) return NERR_ServiceCtlNotValid;
++    if ((err = open_service( server, name, SERVICE_QUERY_STATUS | controls[opcode].access, &service ))) return err;
++    if (opcode != SERVICE_CTRL_INTERROGATE && !ControlService( service, controls[opcode].control, &status ))
++        err = GetLastError();
++    else if (opcode == SERVICE_CTRL_INTERROGATE && !QueryServiceStatus( service, &status )) err = GetLastError();
++    if (err == ERROR_SERVICE_NOT_ACTIVE) err = NERR_ServiceNotInstalled;
++    if (!err) err = service_info( service, name, 1, buffer );
++    CloseServiceHandle( service );
++    return err;
++}
++
++/************************************************************
++ *                NetServiceInstall  (NETAPI32.@)
++ */
++NET_API_STATUS WINAPI NetServiceInstall( const WCHAR *server, const WCHAR *name, DWORD argc, const WCHAR **argv,
++                                         BYTE **buffer )
++{
++    NET_API_STATUS err;
++    SC_HANDLE service;
++
++    TRACE( "%s %s %lu %p %p\n", debugstr_w(server), debugstr_w(name), argc, argv, buffer );
++
++    if (!name || !buffer) return ERROR_INVALID_PARAMETER;
++    *buffer = NULL;
++    if ((err = open_service( server, name, SERVICE_QUERY_STATUS | SERVICE_START, &service ))) return err;
++    if (!StartServiceW( service, argc, argv ))
++        err = GetLastError() == ERROR_SERVICE_ALREADY_RUNNING ? NERR_ServiceInstalled : GetLastError();
++    else err = service_info( service, name, 1, buffer );
++    CloseServiceHandle( service );
++    return err;
++}
+diff --git a/dlls/wkscli/wkscli.spec b/dlls/wkscli/wkscli.spec
+--- a/dlls/wkscli/wkscli.spec
++++ b/dlls/wkscli/wkscli.spec
+@@ -17,7 +17,7 @@
+ @ stub NetWkstaStatisticsGet
+ @ stub NetWkstaTransportAdd
+ @ stub NetWkstaTransportDel
+-@ stub NetWkstaTransportEnum
++@ stdcall NetWkstaTransportEnum(wstr long ptr long ptr ptr ptr) netapi32.NetWkstaTransportEnum
+ @ stdcall NetWkstaUserEnum(wstr long ptr long ptr ptr ptr) netapi32.NetWkstaUserEnum
+ @ stdcall NetWkstaUserGetInfo(wstr long ptr) netapi32.NetWkstaUserGetInfo
+ @ stub NetWkstaUserSetInfo
+diff --git a/include/lmserver.h b/include/lmserver.h
+--- a/include/lmserver.h
++++ b/include/lmserver.h
+@@ -39,6 +39,25 @@ typedef struct _SERVER_INFO_101 {
+     LMSTR sv101_comment;
+ } SERVER_INFO_101, *PSERVER_INFO_101, *LPSERVER_INFO_101;
+ 
++typedef struct _SERVER_INFO_102 {
++    DWORD sv102_platform_id;
++    LMSTR sv102_name;
++    DWORD sv102_version_major;
++    DWORD sv102_version_minor;
++    DWORD sv102_type;
++    LMSTR sv102_comment;
++    DWORD sv102_users;
++    LONG sv102_disc;
++    BOOL sv102_hidden;
++    DWORD sv102_announce;
++    DWORD sv102_anndelta;
++    DWORD sv102_licenses;
++    LMSTR sv102_userpath;
++} SERVER_INFO_102, *PSERVER_INFO_102, *LPSERVER_INFO_102;
++
++#define SV_USERS_PER_LICENSE  5
++#define SV_NODISC             (-1L)
++
+ typedef struct _SERVER_INFO_1005 {
+     LMSTR sv1005_comment;
+ } SERVER_INFO_1005, *PSERVER_INFO_1005, *LPSERVER_INFO_1005;
+diff --git a/include/lmwksta.h b/include/lmwksta.h
+--- a/include/lmwksta.h
++++ b/include/lmwksta.h
+@@ -76,6 +76,44 @@ typedef struct _WKSTA_INFO_102 {
+     DWORD   wki102_logged_on_users;
+ } WKSTA_INFO_102, *PWKSTA_INFO_102, *LPWKSTA_INFO_102;
+ 
++typedef struct _WKSTA_INFO_502 {
++    DWORD   wki502_char_wait;
++    DWORD   wki502_collection_time;
++    DWORD   wki502_maximum_collection_count;
++    DWORD   wki502_keep_conn;
++    DWORD   wki502_max_cmds;
++    DWORD   wki502_sess_timeout;
++    DWORD   wki502_siz_char_buf;
++    DWORD   wki502_max_threads;
++    DWORD   wki502_lock_quota;
++    DWORD   wki502_lock_increment;
++    DWORD   wki502_lock_maximum;
++    DWORD   wki502_pipe_increment;
++    DWORD   wki502_pipe_maximum;
++    DWORD   wki502_cache_file_timeout;
++    DWORD   wki502_dormant_file_limit;
++    DWORD   wki502_read_ahead_throughput;
++    DWORD   wki502_num_mailslot_buffers;
++    DWORD   wki502_num_srv_announce_buffers;
++    DWORD   wki502_max_illegal_datagram_events;
++    DWORD   wki502_illegal_datagram_event_reset_frequency;
++    BOOL    wki502_log_election_packets;
++    BOOL    wki502_use_opportunistic_locking;
++    BOOL    wki502_use_unlock_behind;
++    BOOL    wki502_use_close_behind;
++    BOOL    wki502_buf_named_pipes;
++    BOOL    wki502_use_lock_read_unlock;
++    BOOL    wki502_utilize_nt_caching;
++    BOOL    wki502_use_raw_read;
++    BOOL    wki502_use_raw_write;
++    BOOL    wki502_use_write_raw_data;
++    BOOL    wki502_use_encryption;
++    BOOL    wki502_buf_files_deny_write;
++    BOOL    wki502_buf_read_only_files;
++    BOOL    wki502_force_core_create_mode;
++    BOOL    wki502_use_512_byte_max_transfer;
++} WKSTA_INFO_502, *PWKSTA_INFO_502, *LPWKSTA_INFO_502;
++
+ /* workstation */
+ NET_API_STATUS WINAPI NetWkstaGetInfo(LMSTR,DWORD,LPBYTE*);
+ NET_API_STATUS WINAPI NetWkstaSetInfo(LMSTR,DWORD,LPBYTE,LPDWORD);

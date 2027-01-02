@@ -1,0 +1,86 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] msi: a helper program of its own, winemsiexec.exe
+
+Purpose: msiexec.exe in the system folder can be Microsoft's.
+Wine before: msi.dll started msiexec.exe -Embedding for custom actions that are
+in a DLL. That is a protocol of Wine: with Microsoft's program in place, the
+installation waited for ever. The MSIServer service is in the same program.
+Change: both use winemsiexec.exe, built from the source of msiexec.
+Evidence: a package with such an action, installed with the msiexec.exe of
+Windows XP and 7 (32 and 64 bits).
+Scope: all programs.
+---
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -1790,6 +1790,7 @@ enable_winefile
+ enable_winemenubuilder
+ enable_winemine
+ enable_winemsibuilder
++enable_winemsiexec
+ enable_winepath
+ enable_winetest
+ enable_winevdm
+@@ -23531,6 +23532,7 @@ wine_fn_config_makefile programs/winefile enable_winefile
+ wine_fn_config_makefile programs/winemenubuilder enable_winemenubuilder
+ wine_fn_config_makefile programs/winemine enable_winemine
+ wine_fn_config_makefile programs/winemsibuilder enable_winemsibuilder
++wine_fn_config_makefile programs/winemsiexec enable_winemsiexec
+ wine_fn_config_makefile programs/winepath enable_winepath
+ wine_fn_config_makefile programs/winetest enable_winetest
+ wine_fn_config_makefile programs/winevdm enable_winevdm
+diff --git a/configure.ac b/configure.ac
+--- a/configure.ac
++++ b/configure.ac
+@@ -3657,6 +3657,7 @@ WINE_CONFIG_MAKEFILE(programs/winefile)
+ WINE_CONFIG_MAKEFILE(programs/winemenubuilder)
+ WINE_CONFIG_MAKEFILE(programs/winemine)
+ WINE_CONFIG_MAKEFILE(programs/winemsibuilder)
++WINE_CONFIG_MAKEFILE(programs/winemsiexec)
+ WINE_CONFIG_MAKEFILE(programs/winepath)
+ WINE_CONFIG_MAKEFILE(programs/winetest)
+ WINE_CONFIG_MAKEFILE(programs/winevdm)
+diff --git a/dlls/msi/custom.c b/dlls/msi/custom.c
+--- a/dlls/msi/custom.c
++++ b/dlls/msi/custom.c
+@@ -611,10 +611,11 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
+     }
+ 
+     if ((sizeof(void *) == 8 || is_wow64) && arch == SCS_32BIT_BINARY)
+-        GetSystemWow64DirectoryW(path, MAX_PATH - ARRAY_SIZE(L"\\msiexec.exe"));
++        GetSystemWow64DirectoryW(path, MAX_PATH - ARRAY_SIZE(L"\\winemsiexec.exe"));
+     else
+         wcscpy(path, sysdir);
+-    lstrcatW(path, L"\\msiexec.exe");
++    /* -Embedding is this library's own protocol, and msiexec.exe may be Windows' own. */
++    lstrcatW(path, L"\\winemsiexec.exe");
+     swprintf(cmdline, ARRAY_SIZE(cmdline), L"%s -Embedding %d", path, GetCurrentProcessId());
+ 
+     token = get_admin_token();
+diff --git a/loader/wine.inf.in b/loader/wine.inf.in
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -943,7 +943,7 @@ ErrorControl=1
+ [MSIService]
+ Description="MSI Installer Server"
+ DisplayName="MSIServer"
+-ServiceBinary="%11%\msiexec.exe /V"
++ServiceBinary="%11%\winemsiexec.exe /V"
+ ServiceType=32
+ StartType=3
+ ErrorControl=1
+diff --git b/programs/winemsiexec/Makefile.in b/programs/winemsiexec/Makefile.in
+new file mode 100644
+--- /dev/null
++++ b/programs/winemsiexec/Makefile.in
+@@ -0,0 +1,10 @@
++MODULE    = winemsiexec.exe
++IMPORTS   = msi ole32 advapi32 user32 comctl32
++PARENTSRC = ../msiexec
++
++EXTRADLLFLAGS = -mwindows
++
++SOURCES = \
++	msiexec.c \
++	rsrc.rc \
++	service.c

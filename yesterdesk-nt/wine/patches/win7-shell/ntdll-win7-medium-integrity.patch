@@ -1,0 +1,38 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] ntdll: a limited token has medium integrity
+
+Wine before: high integrity with TokenElevationTypeLimited, which Windows never has
+together. Internet Explorer 8 ended at its start.
+Evidence: iexplore.exe starts.
+Scope: programs in the Windows 7 session..
+---
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -32,6 +32,7 @@
+ #include "windef.h"
+ #include "winternl.h"
+ #include "unix_private.h"
++#include "wine/yesterdesk_nt.h"
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ntdll);
+@@ -624,6 +625,18 @@ NTSTATUS WINAPI NtQueryInformationToken( HANDLE token, TOKEN_INFORMATION_CLASS c
+             tml->Label.Sid = psid;
+             tml->Label.Attributes = SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED;
+             memcpy( psid, &high_level, sizeof(SID) );
++            /* Without elevation it is medium: Internet Explorer 8 of Windows 7 ends at its start with high and
++             * a token of TokenElevationTypeLimited, which Windows never has together. */
++            if (yesterdesk_nt_shell() == YESTERDESK_NT_SHELL_WIN7)
++            {
++                SERVER_START_REQ( get_token_info )
++                {
++                    req->handle = wine_server_obj_handle( token );
++                    if (!(status = wine_server_call( req )) && reply->elevation_type == TokenElevationTypeLimited)
++                        ((SID *)psid)->SubAuthority[0] = SECURITY_MANDATORY_MEDIUM_RID;
++                }
++                SERVER_END_REQ;
++            }
+         }
+         break;
+ 

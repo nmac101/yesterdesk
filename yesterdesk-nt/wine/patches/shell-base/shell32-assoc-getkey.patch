@@ -1,0 +1,35 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] shell32: IQueryAssociations::GetKey
+
+Wine before: a stub. OpenURL of ieframe.dll said "Unable to open Internet Shortcut".
+Windows behavior: the key of the class (Microsoft Learn).
+Evidence: tests/ie-calls.c.
+Scope: all programs.
+---
+diff --git a/dlls/shell32/assoc.c b/dlls/shell32/assoc.c
+--- a/dlls/shell32/assoc.c
++++ b/dlls/shell32/assoc.c
+@@ -709,9 +709,20 @@ static HRESULT WINAPI IQueryAssociations_fnGetKey(
+ {
+   IQueryAssociationsImpl *This = impl_from_IQueryAssociations(iface);
+ 
+-  FIXME("(%p,0x%8lx,0x%8x,%s,%p)-stub!\n", This, cfFlags, assockey,
+-        debugstr_w(pszExtra), phkeyOut);
+-  return E_NOTIMPL;
++  TRACE("(%p,0x%8lx,0x%8x,%s,%p)\n", This, cfFlags, assockey, debugstr_w(pszExtra), phkeyOut);
++
++  if (!phkeyOut) return E_INVALIDARG;
++  *phkeyOut = NULL;
++  switch (assockey)
++  {
++  case ASSOCKEY_SHELLEXECCLASS: /* the key to give ShellExecuteEx as the class */
++  case ASSOCKEY_CLASS:
++    if (!This->hkeyProgID) return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
++    return HRESULT_FROM_WIN32(RegOpenKeyExW(This->hkeyProgID, NULL, 0, KEY_READ, phkeyOut));
++  default:
++    FIXME("unsupported key %d\n", assockey);
++    return E_NOTIMPL;
++  }
+ }
+ 
+ /**************************************************************************

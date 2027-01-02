@@ -45,7 +45,12 @@ cd "$build"
 extra=()
 for version in {24..43}; do extra+=("--disable-d3dx9_$version"); done
 for version in {33..43}; do extra+=("--disable-d3dx10_$version"); done
-for version in {33..42} 46 47; do extra+=("--disable-d3dcompiler_$version"); done
+# Wine's own tools, which no Windows has (w4w's shellprefix.wineTools removes earlier copies).
+for tool in cabarc clock eject icinfo msidb oleview uninstaller view winecfg wineconsole winefile winemine winemsibuilder; do
+    extra+=("--disable-$tool")
+done
+# d3d10.dll needs d3dcompiler_39; d2d1.dll and d3dx11_43.dll need 47.
+for version in {33..38} {40..42} 46; do extra+=("--disable-d3dcompiler_$version"); done
 # On x86_64, new WoW64: 64-bit Unix libraries only, with i386 and x86_64 PE
 # modules, so the host needs no i386 libraries and runs 32-bit and 64-bit
 # applications. On i386 (untested), a 32-bit Wine. ARM64 machines run the

@@ -1,0 +1,120 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] kernelbase: QuerySecurityAccessMask, SetSecurityAccessMask, PrivCopyFileExW
+
+Purpose: cacls.exe of Windows stopped at the missing functions.
+Windows behavior: the masks are the rights needed to read and write the named
+security information. FormatMessage fails for a buffer of more than 64K.
+Evidence: cacls.exe; Microsoft Learn.
+Scope: all programs.
+---
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1180,7 +1180,7 @@
+ @ stdcall PowerSetRequest(long long)
+ @ stdcall -import PrefetchVirtualMemory(ptr ptr ptr long)
+ @ stdcall PrepareTape(ptr long long)
+-@ stub PrivCopyFileExW
++@ stdcall -import PrivCopyFileExW(wstr wstr ptr ptr ptr long)
+ @ stub PrivMoveFileIdentityW
+ @ stdcall -i386 -private PrivateFreeLibrary(long) krnl386.exe16.PrivateFreeLibrary
+ @ stdcall -i386 -private PrivateLoadLibrary(str) krnl386.exe16.PrivateLoadLibrary
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -619,6 +619,18 @@ HRESULT WINAPI CopyFile2( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTE
+ }
+ 
+ 
++/***********************************************************************
++ *	PrivCopyFileExW   (kernelbase.@)
++ *
++ * xcopy.exe copies with it. Its flags beside those of CopyFileExW are not known.
++ */
++BOOL WINAPI PrivCopyFileExW( const WCHAR *source, const WCHAR *dest, LPPROGRESS_ROUTINE progress,
++                             void *param, BOOL *cancel_ptr, DWORD flags )
++{
++    TRACE( "%s %s %p %p %p %#lx\n", debugstr_w(source), debugstr_w(dest), progress, param, cancel_ptr, flags );
++    return CopyFileExW( source, dest, progress, param, cancel_ptr, flags );
++}
++
+ /***********************************************************************
+  *	CopyFileExW   (kernelbase.@)
+  */
+diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -1218,7 +1218,7 @@
+ # @ stub PoolPerAppKeyStateInternal
+ @ stdcall PostQueuedCompletionStatus(long long ptr ptr)
+ @ stdcall PrefetchVirtualMemory(ptr ptr ptr long)
+-@ stub PrivCopyFileExW
++@ stdcall PrivCopyFileExW(wstr wstr ptr ptr ptr long)
+ @ stdcall PrivilegeCheck(ptr ptr ptr)
+ @ stdcall PrivilegedServiceAuditAlarmW(wstr wstr long ptr long)
+ @ stdcall ProcessIdToSessionId(long ptr)
+@@ -1266,7 +1266,7 @@
+ @ stub QueryProcessAffinityUpdateMode
+ @ stdcall QueryProcessCycleTime(long ptr)
+ # @ stub QueryProtectedPolicy
+-@ stub QuerySecurityAccessMask
++@ stdcall QuerySecurityAccessMask(long ptr)
+ # @ stub QueryStateAtomValueInfo
+ # @ stub QueryStateContainerCreatedNew
+ # @ stub QueryStateContainerItemInfo
+@@ -1528,7 +1528,7 @@
+ @ stdcall SetProcessWorkingSetSizeEx(long long long long)
+ # @ stub SetProtectedPolicy
+ # @ stub SetRoamingLastObservedChangeTime
+-@ stub SetSecurityAccessMask
++@ stdcall SetSecurityAccessMask(long ptr)
+ @ stdcall SetSecurityDescriptorControl(ptr long long)
+ @ stdcall SetSecurityDescriptorDacl(ptr long ptr long)
+ @ stdcall SetSecurityDescriptorGroup(ptr ptr long)
+diff --git a/dlls/kernelbase/locale.c b/dlls/kernelbase/locale.c
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -5647,7 +5647,9 @@ DWORD WINAPI DECLSPEC_HOTPATCH FormatMessageW( DWORD flags, const void *source,
+     {
+         WCHAR *result;
+         va_list args_copy;
+-        ULONG alloc = max( size * sizeof(WCHAR), 65536 );
++        ULONG alloc = 65536;
++
++        size = min( size, alloc / sizeof(WCHAR) );  /* as documented; net.exe asks for ~0 */
+ 
+         for (;;)
+         {
+diff --git a/dlls/kernelbase/security.c b/dlls/kernelbase/security.c
+--- a/dlls/kernelbase/security.c
++++ b/dlls/kernelbase/security.c
+@@ -1367,6 +1367,29 @@ BOOL WINAPI AddMandatoryAce( PACL acl, DWORD rev, DWORD flags, DWORD policy, PSI
+                                              SYSTEM_MANDATORY_LABEL_ACE_TYPE, sid ));
+ }
+ 
++/******************************************************************************
++ * QuerySecurityAccessMask    (kernelbase.@)
++ */
++void WINAPI QuerySecurityAccessMask( SECURITY_INFORMATION info, DWORD *access )
++{
++    *access = 0;
++    if (info & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
++                LABEL_SECURITY_INFORMATION)) *access |= READ_CONTROL;
++    if (info & SACL_SECURITY_INFORMATION) *access |= ACCESS_SYSTEM_SECURITY;
++}
++
++/******************************************************************************
++ * SetSecurityAccessMask    (kernelbase.@)
++ */
++void WINAPI SetSecurityAccessMask( SECURITY_INFORMATION info, DWORD *access )
++{
++    *access = 0;
++    if (info & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION))
++        *access |= WRITE_OWNER;
++    if (info & DACL_SECURITY_INFORMATION) *access |= WRITE_DAC;
++    if (info & SACL_SECURITY_INFORMATION) *access |= ACCESS_SYSTEM_SECURITY;
++}
++
+ /******************************************************************************
+  * AreAllAccessesGranted    (kernelbase.@)
+  */

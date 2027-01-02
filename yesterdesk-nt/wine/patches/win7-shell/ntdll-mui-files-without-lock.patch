@@ -1,0 +1,37 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] ntdll: open a .mui file without the lock
+
+Internet Explorer 8 hooks NtOpenFile, and its hook waits for the loader, which
+waited for this lock in another thread.
+Evidence: iexplore.exe no longer hangs.
+Scope: as ntdll-mui-files..
+---
+diff --git a/dlls/ntdll/resource.c b/dlls/ntdll/resource.c
+--- a/dlls/ntdll/resource.c
++++ b/dlls/ntdll/resource.c
+@@ -452,10 +452,23 @@ static HMODULE find_mui_file( HMODULE hmod )
+         mui_files[i] = mui_files[--mui_count];
+         i = mui_count;
+     }
+-    if (i < mui_count) handle = mui_files[i].handle;
++    if (i == mui_count && name.Length)
++    {
++        /* Without the lock: programs hook NtOpenFile (Internet Explorer 8 does), and their hook
++         * can wait for the loader, which waits here for another thread's resources. */
++        RtlLeaveCriticalSection( &mui_section );
++        handle = open_mui_file( &name, &size );
++        RtlEnterCriticalSection( &mui_section );
++        for (i = 0; i < mui_count; i++)
++            if (mui_files[i].module == base) break;
++    }
++    if (i < mui_count)
++    {
++        if (handle) NtUnmapViewOfSection( NtCurrentProcess(), (void *)((ULONG_PTR)handle & ~3) );
++        handle = mui_files[i].handle;
++    }
+     else
+     {
+-        if (name.Length) handle = open_mui_file( &name, &size );
+         if (mui_count == mui_capacity)
+         {
+             unsigned int capacity = max( 16, mui_capacity * 2 );

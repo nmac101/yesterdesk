@@ -1,0 +1,80 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] msctf: functions that authui.dll of Windows 7 imports
+
+Purpose: LogonUI.exe of Windows 7 ends without them.
+Not done: TF_InitSystem, TF_UninitSystem and TF_CreateCicLoadMutex do nothing.
+Scope: all programs.
+---
+--- a/dlls/msctf/msctf.c
++++ b/dlls/msctf/msctf.c
+@@ -668,6 +668,44 @@
+ }
+ 
+ /***********************************************************************
++ *              TF_CreateCategoryMgr (MSCTF.@)
++ */
++HRESULT WINAPI TF_CreateCategoryMgr(ITfCategoryMgr **ppcat)
++{
++    TRACE("%p\n", ppcat);
++    return CategoryMgr_Constructor(NULL, (IUnknown **)ppcat);
++}
++
++/***********************************************************************
++ *              TF_CreateCicLoadMutex (MSCTF.@)
++ *
++ * Undocumented. Windows 7's authui.dll calls it, and does without the language bar when there is none.
++ */
++HANDLE WINAPI TF_CreateCicLoadMutex(void *arg)
++{
++    FIXME("(%p): stub\n", arg);
++    return NULL;
++}
++
++/***********************************************************************
++ *              TF_InitSystem (MSCTF.@)
++ */
++BOOL WINAPI TF_InitSystem(void)
++{
++    FIXME("stub\n");
++    return TRUE;
++}
++
++/***********************************************************************
++ *              TF_UninitSystem (MSCTF.@)
++ */
++BOOL WINAPI TF_UninitSystem(void)
++{
++    FIXME("stub\n");
++    return TRUE;
++}
++
++/***********************************************************************
+  *              TF_InitMlngInfo (MSCTF.@)
+  */
+ HRESULT WINAPI TF_InitMlngInfo(void)
+--- a/dlls/msctf/msctf.spec
++++ b/dlls/msctf/msctf.spec
+@@ -8,8 +8,8 @@
+ @ stub TF_CUASAppFix
+ @ stub TF_CheckThreadInputIdle
+ @ stub TF_ClearLangBarAddIns
+-@ stub TF_CreateCategoryMgr
+-@ stub TF_CreateCicLoadMutex
++@ stdcall TF_CreateCategoryMgr(ptr)
++@ stdcall TF_CreateCicLoadMutex(ptr)
+ @ stub TF_CreateDisplayAttributeMgr
+ @ stdcall TF_CreateInputProcessorProfiles(ptr)
+ @ stdcall TF_CreateLangBarItemMgr(ptr)
+@@ -25,10 +25,11 @@
+ @ stdcall TF_GetThreadMgr(ptr)
+ @ stub TF_InatExtractIcon
+ @ stdcall TF_InitMlngInfo()
+-@ stub TF_InitSystem
++@ stdcall TF_InitSystem()
+ @ stub TF_InvalidAssemblyListCache
+ @ stdcall TF_InvalidAssemblyListCacheIfExist()
+ @ stub TF_IsCtfmonRunning
+ @ stub TF_IsInMarshaling
+ @ stub TF_MlngInfoCount
+ @ stub TF_RunInputCPL
++@ stdcall TF_UninitSystem()

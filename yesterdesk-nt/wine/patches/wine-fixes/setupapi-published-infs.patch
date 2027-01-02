@@ -1,0 +1,47 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] setupapi: SetupEnumPublishedInfW
+
+Purpose: "pnputil -e" of Windows 7.
+Scope: all programs.
+---
+diff --git a/dlls/setupapi/misc.c b/dlls/setupapi/misc.c
+--- a/dlls/setupapi/misc.c
++++ b/dlls/setupapi/misc.c
+@@ -1643,3 +1643,26 @@ BOOL WINAPI pSetupLoadIndirectString( const WCHAR *source, WCHAR *buffer, DWORD
+     SetLastError( 0 );
+     return TRUE;
+ }
++
++/***********************************************************************
++ *      SetupEnumPublishedInfW (SETUPAPI.@)
++ *
++ * Undocumented. pnputil -e lists with it the driver packages that are
++ * installed from other makers (INF\oem*.inf). What the callback gets is not
++ * known, so only having none is supported.
++ */
++BOOL WINAPI SetupEnumPublishedInfW( void *callback, void *context )
++{
++    WCHAR path[MAX_PATH];
++    WIN32_FIND_DATAW data;
++    HANDLE find;
++
++    TRACE( "%p %p\n", callback, context );
++    GetWindowsDirectoryW( path, ARRAY_SIZE(path) - 14 );
++    lstrcatW( path, L"\\inf\\oem*.inf" );
++    if ((find = FindFirstFileW( path, &data )) == INVALID_HANDLE_VALUE) return TRUE;
++    FindClose( find );
++    FIXME( "driver packages are not listed\n" );
++    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
++    return FALSE;
++}
+diff --git a/dlls/setupapi/setupapi.spec b/dlls/setupapi/setupapi.spec
+--- a/dlls/setupapi/setupapi.spec
++++ b/dlls/setupapi/setupapi.spec
+@@ -434,6 +434,7 @@
+ @ stdcall SetupDuplicateDiskSpaceListW(ptr ptr long long)
+ @ stdcall SetupEnumInfSectionsA(long long ptr long ptr)
+ @ stdcall SetupEnumInfSectionsW(long long ptr long ptr)
++@ stdcall SetupEnumPublishedInfW(ptr ptr)
+ @ stdcall SetupFindFirstLineA(long str str ptr)
+ @ stdcall SetupFindFirstLineW(long wstr wstr ptr)
+ @ stdcall SetupFindNextLine(ptr ptr)

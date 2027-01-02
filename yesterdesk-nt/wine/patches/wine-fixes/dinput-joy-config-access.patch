@@ -1,0 +1,72 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] dinput: SetCooperativeLevel, Acquire and Unacquire of IDirectInputJoyConfig8
+
+Purpose: Microsoft's Game Controllers (joy.cpl) closed at once.
+Wine before: the three methods were stubs that failed.
+Evidence: joy.cpl of Windows XP and 7 opens.
+Not done: the other stubs of the interface.
+Scope: all programs.
+---
+diff --git a/dlls/dinput/dinput.c b/dlls/dinput/dinput.c
+--- a/dlls/dinput/dinput.c
++++ b/dlls/dinput/dinput.c
+@@ -606,20 +606,41 @@ static ULONG WINAPI joy_config_Release( IDirectInputJoyConfig8 *iface )
+ 
+ static HRESULT WINAPI joy_config_Acquire( IDirectInputJoyConfig8 *iface )
+ {
+-    FIXME( "iface %p stub!\n", iface );
+-    return E_NOTIMPL;
++    struct dinput *impl = impl_from_IDirectInputJoyConfig8( iface );
++
++    TRACE( "iface %p.\n", iface );
++
++    if (!impl->joy_config_level) return DIERR_INVALIDPARAM;
++    impl->joy_config_acquired = TRUE;
++    return DI_OK;
+ }
+ 
+ static HRESULT WINAPI joy_config_Unacquire( IDirectInputJoyConfig8 *iface )
+ {
+-    FIXME( "iface %p stub!\n", iface );
+-    return E_NOTIMPL;
++    struct dinput *impl = impl_from_IDirectInputJoyConfig8( iface );
++
++    TRACE( "iface %p.\n", iface );
++
++    if (!impl->joy_config_acquired) return DI_NOEFFECT;
++    impl->joy_config_acquired = FALSE;
++    return DI_OK;
+ }
+ 
+ static HRESULT WINAPI joy_config_SetCooperativeLevel( IDirectInputJoyConfig8 *iface, HWND hwnd, DWORD flags )
+ {
+-    FIXME( "iface %p, hwnd %p, flags %#lx stub!\n", iface, hwnd, flags );
+-    return E_NOTIMPL;
++    struct dinput *impl = impl_from_IDirectInputJoyConfig8( iface );
++
++    TRACE( "iface %p, hwnd %p, flags %#lx.\n", iface, hwnd, flags );
++
++    if (!(flags & (DISCL_EXCLUSIVE | DISCL_NONEXCLUSIVE)) ||
++        (flags & (DISCL_EXCLUSIVE | DISCL_NONEXCLUSIVE)) == (DISCL_EXCLUSIVE | DISCL_NONEXCLUSIVE) ||
++        !(flags & (DISCL_FOREGROUND | DISCL_BACKGROUND)) ||
++        (flags & (DISCL_FOREGROUND | DISCL_BACKGROUND)) == (DISCL_FOREGROUND | DISCL_BACKGROUND))
++        return DIERR_INVALIDPARAM;
++    if (hwnd && !IsWindow( hwnd )) return E_HANDLE;
++    if (impl->joy_config_acquired) return DIERR_ACQUIRED;
++    impl->joy_config_level = flags;
++    return DI_OK;
+ }
+ 
+ static HRESULT WINAPI joy_config_SendNotify( IDirectInputJoyConfig8 *iface )
+diff --git a/dlls/dinput/dinput_private.h b/dlls/dinput/dinput_private.h
+--- a/dlls/dinput/dinput_private.h
++++ b/dlls/dinput/dinput_private.h
+@@ -42,6 +42,8 @@ struct dinput
+     DWORD dwVersion;            /* direct input version number */
+     DWORD evsequence;           /* unique sequence number for events */
+     struct list device_players; /* device instance guid to player name */
++    DWORD joy_config_level;
++    BOOL joy_config_acquired;
+ };
+ 
+ extern const IDirectInput7AVtbl dinput7_a_vtbl;

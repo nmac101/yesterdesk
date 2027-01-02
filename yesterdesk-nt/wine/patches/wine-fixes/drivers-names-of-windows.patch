@@ -1,0 +1,170 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] drivers: the names that Windows gives these devices
+
+Purpose: Device Manager showed "Wine HID device" and similar names.
+Scope: all programs.
+---
+diff --git a/dlls/hidclass.sys/input.inf b/dlls/hidclass.sys/input.inf
+--- a/dlls/hidclass.sys/input.inf
++++ b/dlls/hidclass.sys/input.inf
+@@ -4,10 +4,10 @@ ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+ Class=HIDClass
+ 
+ [Manufacturer]
+-Wine=mfg_section
++Microsoft=mfg_section
+ 
+ [mfg_section]
+-Wine HID device=device_section,HID_DEVICE
++HID-compliant device=device_section,HID_DEVICE
+ 
+ [device_section.Services]
+ AddService = ,0x2
+diff --git a/dlls/mouhid.sys/mouhid.inf b/dlls/mouhid.sys/mouhid.inf
+--- a/dlls/mouhid.sys/mouhid.inf
++++ b/dlls/mouhid.sys/mouhid.inf
+@@ -4,7 +4,7 @@ ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+ Class=System
+ 
+ [Manufacturer]
+-Wine=mfg_section
++Microsoft=mfg_section
+ 
+ [mfg_section]
+ HID touch screen device=device_section,HID_DEVICE_UP:000D_U:0004
+@@ -13,8 +13,8 @@ HID touch screen device=device_section,HID_DEVICE_UP:000D_U:0004
+ AddService = mouhid,0x2,svc_section
+ 
+ [svc_section]
+-Description="Wine HID mouse device driver"
+-DisplayName="Wine HID mouse"
++Description="Mouse HID Driver"
++DisplayName="Mouse HID Driver"
+ ServiceBinary="%12%\mouhid.sys"
+ LoadOrderGroup="WinePlugPlay"
+ ServiceType=1
+diff --git a/dlls/winebth.sys/winebth.inf b/dlls/winebth.sys/winebth.inf
+--- a/dlls/winebth.sys/winebth.inf
++++ b/dlls/winebth.sys/winebth.inf
+@@ -4,17 +4,17 @@ ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+ Class=System
+ 
+ [Manufacturer]
+-Wine=mfg_section
++Microsoft=mfg_section
+ 
+ [mfg_section]
+-Wine Bluetooth bus driver=device_section,root\winebth
++Microsoft Bluetooth Enumerator=device_section,root\winebth
+ 
+ [device_section.Services]
+ AddService = winebth,0x2,svc_section
+ 
+ [svc_section]
+-Description="Wine Bluetooth bus driver"
+-DisplayName="Wine Bluetooth bus"
++Description="Microsoft Bluetooth Enumerator"
++DisplayName="Microsoft Bluetooth Enumerator"
+ ServiceBinary="%12%\winebth.sys"
+ LoadOrderGroup="WinePlugPlay"
+ ServiceType=1
+diff --git a/dlls/winebus.sys/winebus.inf b/dlls/winebus.sys/winebus.inf
+--- a/dlls/winebus.sys/winebus.inf
++++ b/dlls/winebus.sys/winebus.inf
+@@ -4,17 +4,17 @@ ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+ Class=System
+ 
+ [Manufacturer]
+-Wine=mfg_section
++Microsoft=mfg_section
+ 
+ [mfg_section]
+-Wine HID bus driver=device_section,root\winebus
++Human Interface Device Bus=device_section,root\winebus
+ 
+ [device_section.Services]
+ AddService = winebus,0x2,svc_section
+ 
+ [svc_section]
+-Description="Wine HID bus driver"
+-DisplayName="Wine HID bus"
++Description="Human Interface Device Bus"
++DisplayName="Human Interface Device Bus"
+ ServiceBinary="%12%\winebus.sys"
+ LoadOrderGroup="WinePlugPlay"
+ ServiceType=1
+diff --git a/dlls/winehid.sys/winehid.inf b/dlls/winehid.sys/winehid.inf
+--- a/dlls/winehid.sys/winehid.inf
++++ b/dlls/winehid.sys/winehid.inf
+@@ -4,17 +4,17 @@ ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+ Class=HIDClass
+ 
+ [Manufacturer]
+-Wine=mfg_section
++Microsoft=mfg_section
+ 
+ [mfg_section]
+-Wine HID compatible device=device_section,WINEBUS\WINE_COMP_HID
++HID-compliant device=device_section,WINEBUS\WINE_COMP_HID
+ 
+ [device_section.Services]
+ AddService = winehid,0x2,svc_section
+ 
+ [svc_section]
+-Description="Wine HID Minidriver"
+-DisplayName="Wine HID"
++Description="Microsoft HID Class Driver"
++DisplayName="Microsoft HID Class Driver"
+ ServiceBinary="%12%\winehid.sys"
+ LoadOrderGroup="WinePlugPlay"
+ ServiceType=1
+diff --git a/dlls/wineusb.sys/wineusb.inf b/dlls/wineusb.sys/wineusb.inf
+--- a/dlls/wineusb.sys/wineusb.inf
++++ b/dlls/wineusb.sys/wineusb.inf
+@@ -4,17 +4,17 @@ ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+ Class=System
+ 
+ [Manufacturer]
+-Wine=mfg_section
++Microsoft=mfg_section
+ 
+ [mfg_section]
+-Wine USB bus driver=device_section,root\wineusb
++USB Root Hub=device_section,root\wineusb
+ 
+ [device_section.Services]
+ AddService = wineusb,0x2,svc_section
+ 
+ [svc_section]
+-Description="Wine USB bus driver"
+-DisplayName="Wine USB bus"
++Description="USB Root Hub"
++DisplayName="USB Root Hub"
+ ServiceBinary="%12%\wineusb.sys"
+ LoadOrderGroup="WinePlugPlay"
+ ServiceType=1
+diff --git a/dlls/winexinput.sys/winexinput.inf b/dlls/winexinput.sys/winexinput.inf
+--- a/dlls/winexinput.sys/winexinput.inf
++++ b/dlls/winexinput.sys/winexinput.inf
+@@ -4,17 +4,17 @@ ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+ Class=System
+ 
+ [Manufacturer]
+-Wine=mfg_section
++Microsoft=mfg_section
+ 
+ [mfg_section]
+-Wine XInput compatible device=device_section,WINEBUS\WINE_COMP_XINPUT
++HID-compliant game controller=device_section,WINEBUS\WINE_COMP_XINPUT
+ 
+ [device_section.Services]
+ AddService = xinput,0x2,svc_section
+ 
+ [svc_section]
+-Description="Wine XInput device driver"
+-DisplayName="Wine XInput"
++Description="Microsoft Common Controller Driver"
++DisplayName="Microsoft Common Controller Driver"
+ ServiceBinary="%12%\winexinput.sys"
+ LoadOrderGroup="WinePlugPlay"
+ ServiceType=1

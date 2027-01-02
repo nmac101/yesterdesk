@@ -1,0 +1,68 @@
+From: Yesterdesk <yesterdesk@localhost>
+Subject: [PATCH] netman: HrLanConnectionNameFromGuidOrPath, HrPnpInstanceIdFromGuid
+
+Purpose: ipconfig and netsh of Windows XP.
+Scope: all programs.
+---
+diff --git a/dlls/netman/main.c b/dlls/netman/main.c
+--- a/dlls/netman/main.c
++++ b/dlls/netman/main.c
+@@ -1902,6 +1902,50 @@ HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **ppv )
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+ 
++/***********************************************************************
++ *           HrPnpInstanceIdFromGuid   (NETMAN.@)
++ *
++ * The device of an adapter, for Windows XP's ipconfig.
++ */
++HRESULT WINAPI HrPnpInstanceIdFromGuid( const GUID *guid, WCHAR *instance, UINT count )
++{
++    WCHAR path[CONNECTION_PATH_LEN];
++    DWORD size = count * sizeof(WCHAR);
++
++    TRACE( "%s %p %u\n", debugstr_guid(guid), instance, count );
++    connection_path( guid, path );
++    return HRESULT_FROM_WIN32( RegGetValueW( HKEY_LOCAL_MACHINE, path, L"PnpInstanceID", RRF_RT_REG_SZ, NULL,
++                                             instance, &size ));
++}
++
++/***********************************************************************
++ *           HrLanConnectionNameFromGuidOrPath   (NETMAN.@)
++ *
++ * The name of an adapter's connection, for Windows XP's ipconfig. COUNT is the
++ * size of NAME in characters, and then the one that the name takes.
++ */
++HRESULT WINAPI HrLanConnectionNameFromGuidOrPath( const GUID *guid, const WCHAR *path, WCHAR *name, DWORD *count )
++{
++    WCHAR alias[IF_MAX_STRING_SIZE + 1];
++    struct connection connection;
++    const WCHAR *found = alias;
++    NET_LUID luid;
++    DWORD err, size;
++    GUID id;
++
++    TRACE( "%s %s %p %p (%lu)\n", debugstr_guid(guid), debugstr_w(path), name, count, count ? *count : 0 );
++    if (!guid && path && !CLSIDFromString( path, &id )) guid = &id;  /* ipconfig's are the adapter's GUID */
++    if (!guid || !count) return E_INVALIDARG;
++    if (find_connection( guid, &connection ) && connection.name[0]) found = connection.name;
++    else if ((err = ConvertInterfaceGuidToLuid( guid, &luid )) ||
++             (err = ConvertInterfaceLuidToAlias( &luid, alias, ARRAY_SIZE(alias) ))) return HRESULT_FROM_WIN32( err );
++    size = *count;
++    *count = wcslen( found ) + 1;
++    if (!name || size < *count) return HRESULT_FROM_WIN32( ERROR_INSUFFICIENT_BUFFER );
++    wcscpy( name, found );
++    return S_OK;
++}
++
+ HRESULT WINAPI DllCanUnloadNow( void )
+ {
+     return S_FALSE;
+diff --git a/dlls/netman/netman.spec b/dlls/netman/netman.spec
+--- a/dlls/netman/netman.spec
++++ b/dlls/netman/netman.spec
+@@ -1,2 +1,4 @@
+ @ stdcall -private DllGetClassObject(ptr ptr ptr)
+ @ stdcall -private DllCanUnloadNow()
++@ stdcall HrLanConnectionNameFromGuidOrPath(ptr wstr ptr ptr)
++@ stdcall HrPnpInstanceIdFromGuid(ptr ptr long)
